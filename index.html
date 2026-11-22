@@ -1,0 +1,1384 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="WM Köln">
+<meta name="theme-color" content="#1a1208">
+<!-- Homescreen-App (Android/Chrome): eigenes Repo /WMKoeln/ (seit v0.9), damit der Service Worker
+     der Marktfahrer-App (/Marktabrechnung/) diese App nicht erfasst -->
+<link rel="manifest" href="wmkoeln.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="wmkoeln-192.png">
+<link rel="apple-touch-icon" href="wmkoeln-180.png">
+<title>WM Köln</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+/* ── TOKENS (identisch zur Marktfahrer-App) ─────────────────── */
+:root {
+  --bg: #1a1208; --bg2: #241a0e; --bg3: #2e2010; --surface: #3a2a14;
+  --surface2: #4a3520; --border: #6b4c28; --border2: #8a6438;
+  --gold: #c9942a; --gold2: #e8b84b; --gold3: #f5d070;
+  --text: #f5eed8; --text2: #dbc898; --text3: #a89868;
+  --red: #c0392b; --red2: #e74c3c; --green: #2e7d32; --green2: #4caf50;
+  --blue: #1565c0; --blue2: #42a5f5; --amber: #e65100; --amber2: #ff9800;
+  --radius: 8px; --radius2: 12px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bot: env(safe-area-inset-bottom, 0px);
+}
+[data-theme="pergament"] {
+  --bg: #f0e6cc; --bg2: #e8dab8; --bg3: #ddd0a4; --surface: #d0c090;
+  --surface2: #c4b080; --border: #b09060; --border2: #907040;
+  --gold: #8b5e0a; --gold2: #a87010; --gold3: #c49020;
+  --text: #1c0e04; --text2: #3d2010; --text3: #785030;
+  --red: #8b1a1a; --red2: #c0392b; --green: #1e5c0a; --green2: #2e7d10;
+  --blue: #1a3a8b; --blue2: #2a5ab8; --amber: #c05000; --amber2: #e07020;
+}
+[data-theme="mitternacht"] {
+  --bg: #141b2e; --bg2: #1c2540; --bg3: #232e52; --surface: #2c3862;
+  --surface2: #354070; --border: #3d4e7c; --border2: #506098;
+  --gold: #d4a830; --gold2: #e8c050; --gold3: #f0d070;
+  --text: #f0e8d8; --text2: #c8bca0; --text3: #908060;
+  --red: #c0392b; --red2: #e05040; --green: #2a7030; --green2: #4caa50;
+  --blue: #1a4090; --blue2: #60a8f0; --amber: #c06000; --amber2: #e08820;
+}
+[data-theme="weinrot"] {
+  --bg: #1a0810; --bg2: #26101a; --bg3: #321424; --surface: #3d182e;
+  --surface2: #4a1e38; --border: #6a2848; --border2: #903860;
+  --gold: #c9942a; --gold2: #e8b84b; --gold3: #f5d070;
+  --text: #f5e8d5; --text2: #dcc8a8; --text3: #a08068;
+  --red: #c0392b; --red2: #e04040; --green: #2a6018; --green2: #50a030;
+  --blue: #1a3a8b; --blue2: #50a0e0; --amber: #b05000; --amber2: #e07820;
+}
+[data-theme="lcars"] {
+  --bg: #000000; --bg2: #0a0c14; --bg3: #10141f; --surface: #151a28;
+  --surface2: #1e2436; --border: #2a3148; --border2: #40598a;
+  --gold: #ff9c00; --gold2: #ffb060; --gold3: #ffcc99;
+  --text: #f5dfc0; --text2: #d8b890; --text3: #8fa8c8;
+  --red: #c04848; --red2: #e05a5a; --green: #3a8a58; --green2: #58b878;
+  --blue: #4868b8; --blue2: #8fb8e8; --amber: #c86a30; --amber2: #e8935a;
+  --radius: 14px; --radius2: 18px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 15px; overflow: hidden;
+  display: flex; flex-direction: column;
+  -webkit-text-size-adjust: 100%;
+}
+.hidden { display: none !important; }
+
+/* ── LOGIN / SPERRE ─────────────────────────────────────────── */
+#screen-login, #screen-sperre {
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 16px; padding: 24px;
+}
+.login-logo-title { font-size: 26px; color: var(--gold2); font-weight: 700; text-align: center; }
+.login-sub { color: var(--text3); font-size: 14px; margin-bottom: 8px; text-align: center; }
+.login-box { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 10px; }
+input, select {
+  background: var(--bg3); border: 1px solid var(--border);
+  border-radius: var(--radius); color: var(--text);
+  padding: 11px 13px; font-size: 16px; width: 100%; font-family: inherit;
+}
+input:focus, select:focus { outline: 2px solid var(--gold); border-color: var(--gold); }
+.btn {
+  background: var(--surface2); border: 1px solid var(--border2);
+  border-radius: var(--radius); color: var(--gold2);
+  padding: 12px 18px; font-size: 15px; font-weight: 600; cursor: pointer;
+  font-family: inherit;
+}
+.btn:active { background: var(--surface); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn-primary { background: var(--gold); color: var(--bg); border-color: var(--gold2); }
+.btn-full { width: 100%; }
+#login-error, #pw-fehler { color: var(--red2); font-size: 13px; min-height: 18px; text-align: center; }
+
+/* ── HEADER ─────────────────────────────────────────────────── */
+header {
+  padding: calc(10px + var(--safe-top)) 14px 10px;
+  background: var(--bg2); border-bottom: 2px solid var(--border);
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+}
+.header-back { background: none; border: none; color: var(--gold2); font-size: 26px; cursor: pointer; padding: 0 6px; }
+.header-title { font-size: 17px; font-weight: 700; color: var(--gold2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-sub { font-size: 11px; color: var(--text3); font-weight: 400; }
+.header-gear { background: none; border: none; font-size: 20px; cursor: pointer; padding: 0 4px; }
+
+#screen-app { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.screen { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px calc(20px + var(--safe-bot)); }
+.filter-leiste {
+  display: flex; gap: 6px; padding: 8px 12px; background: var(--bg2);
+  border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0;
+}
+.filter-btn {
+  background: var(--bg3); border: 1px solid var(--border); border-radius: 999px;
+  color: var(--text2); padding: 7px 14px; font-size: 13px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; font-family: inherit;
+}
+.filter-btn.active { background: var(--gold); color: var(--bg); border-color: var(--gold2); }
+.leer { text-align: center; color: var(--text3); padding: 40px 20px; font-size: 14px; line-height: 1.5; }
+/* ── MODAL ──────────────────────────────────────────────────── */
+.modal-bg {
+  position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 100;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.modal {
+  background: var(--bg2); border: 1px solid var(--border2); border-radius: var(--radius2);
+  padding: 18px; width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 11px;
+}
+.modal-titel { font-size: 17px; font-weight: 700; color: var(--gold2); }
+.modal-text { font-size: 14px; color: var(--text2); line-height: 1.45; }
+
+/* ── TOAST ──────────────────────────────────────────────────── */
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(24px + var(--safe-bot)); background: var(--surface2);
+  border: 1px solid var(--border2); border-radius: var(--radius2);
+  padding: 11px 18px; font-size: 14px; z-index: 200; max-width: 88%;
+  opacity: 0; pointer-events: none; transition: opacity .2s; text-align: center;
+}
+#toast.show { opacity: 1; }
+#toast.err { border-color: var(--red2); color: var(--red2); }
+
+/* ── NACHSCHUBLAGER: EIGENE ELEMENTE ────────────────────────── */
+.suche { margin-bottom: 10px; }
+.kat-kopf {
+  font-size: 13px; font-weight: 700; color: var(--gold2);
+  padding: 12px 4px 6px; letter-spacing: .5px; text-transform: uppercase;
+}
+.zeile {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius2); padding: 10px 12px; margin-bottom: 8px;
+}
+.zeile.ohne { opacity: .6; background: var(--bg2); }
+.zeile-kopf { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.zeile-name { font-weight: 600; font-size: 15px; line-height: 1.25; min-width: 0; }
+.zeile-gr { color: var(--text3); font-weight: 400; font-size: 13px; }
+.zeile-menge { font-size: 18px; font-weight: 700; color: var(--gold2); white-space: nowrap; text-align: right; }
+.zeile-menge small { display: block; font-size: 11px; font-weight: 400; color: var(--text3); }
+.orte { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.chip { background: var(--bg3); border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; font-size: 12px; color: var(--text2); white-space: nowrap; }
+.chip.warn { color: var(--amber2); border-color: var(--amber2); }
+.palette-kopf { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.palette-titel { font-weight: 700; font-size: 16px; color: var(--gold2); }
+.palette-sub { font-size: 12px; color: var(--text3); }
+.palette-pos { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 5px 0; border-top: 1px solid var(--border); }
+.palette-pos span:last-child { white-space: nowrap; color: var(--text2); }
+.btn-klein { padding: 7px 12px; font-size: 13px; }
+.zeile.tippbar { cursor: pointer; }
+.zeile.tippbar:active { background: var(--surface2); }
+.zeile.angefordert { border-color: var(--green2); border-width: 2px; }
+.chip.ok { color: var(--green2); border-color: var(--green2); }
+.chip.rot { color: #fff; background: var(--red); border-color: var(--red2); }
+.chip.gelb { color: var(--amber2); border-color: var(--amber2); }
+.chip.gruen { color: var(--green2); border-color: var(--green2); }
+.zeile.st-rot { border-left: 5px solid var(--red2); }
+.zeile.st-knapp { border-left: 5px solid var(--amber2); }
+.zeile.st-gelb { border-left: 5px solid var(--gold); }
+.prog-zahlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 7px; font-size: 12px; color: var(--text3); }
+.prog-zahlen b { display: block; font-size: 14px; color: var(--text); }
+.endspurt { border: 2px solid var(--gold); }
+.endspurt .zeile-name { color: var(--gold2); }
+.ort-zeile { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+.ort-zeile span { flex: 1; font-size: 14px; }
+.ort-zeile input { width: 84px; flex-shrink: 0; text-align: center; padding: 8px 4px; }
+.modal { max-height: 88vh; overflow-y: auto; }
+.cfg-raster { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cfg-raster label { font-size: 11px; color: var(--text3); text-align: center; }
+.cfg-raster input { padding: 8px 2px; text-align: center; font-size: 15px; }
+.wahl { display: flex; gap: 8px; }
+.wahl .btn { flex: 1; padding: 12px 6px; font-size: 14px; }
+.wahl .btn.an { background: var(--gold); color: var(--bg); border-color: var(--gold2); }
+textarea { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); padding: 10px 12px; font-size: 16px; width: 100%; font-family: inherit; resize: vertical; }
+.summe { font-size: 13px; color: var(--text2); padding: 4px 4px 10px; }
+.hinweis-box { border-left: 4px solid var(--amber2); background: var(--bg2); padding: 10px 12px; border-radius: var(--radius); font-size: 13px; color: var(--text); margin-bottom: 10px; line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<!-- ── LOGIN ──────────────────────────────────────────────── -->
+<div id="screen-login" class="hidden">
+  <img src="wmkoeln-192.png" alt="" width="96" height="96" style="border-radius:22px">
+  <div class="login-logo-title">WM Köln</div>
+  <div class="login-sub">Beerenweine · Weihnachtsmarkt 2026</div>
+  <div class="login-box">
+    <input type="email" id="login-email" placeholder="E-Mail" autocomplete="username" autocapitalize="none">
+    <input type="password" id="login-pw" placeholder="Passwort" autocomplete="current-password">
+    <button class="btn btn-primary" onclick="doLogin()">Anmelden</button>
+    <div id="login-error"></div>
+  </div>
+</div>
+
+<!-- ── SPERRE ─────────────────────────────────────────────── -->
+<div id="screen-sperre" class="hidden">
+  <div class="login-logo-title">🔒 Kein Zugang</div>
+  <div class="login-sub" id="sperre-text">Dieser Zugang ist für WM Köln nicht freigeschaltet.</div>
+  <button class="btn" onclick="doLogout()">Abmelden</button>
+</div>
+
+<!-- ── APP ────────────────────────────────────────────────── -->
+<div id="screen-app" class="hidden">
+  <header>
+    <div class="header-title">WM Köln
+      <div class="header-sub" id="header-sub"></div>
+    </div>
+    <button class="header-gear" onclick="ladeUndZeichne(true)" title="Aktualisieren">🔄</button>
+    <button class="header-gear" onclick="doLogout()" title="Abmelden">🚪</button>
+  </header>
+  <div class="filter-leiste">
+    <button class="filter-btn active" id="tab-anfordern" onclick="zeigeTab('anfordern')">Anfordern</button>
+    <button class="filter-btn" id="tab-offen" onclick="zeigeTab('offen')">Pickliste</button>
+    <button class="filter-btn" id="tab-prognose" onclick="zeigeTab('prognose')">Prognose</button>
+    <button class="filter-btn" id="tab-auto" onclick="zeigeTab('auto')">🚐 Auto</button>
+    <button class="filter-btn" id="tab-bestand" onclick="zeigeTab('bestand')">Bestand</button>
+    <button class="filter-btn" id="tab-paletten" onclick="zeigeTab('paletten')">Paletten</button>
+  </div>
+  <div class="screen" id="inhalt"></div>
+</div>
+
+<div id="modal-halter"></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+
+const NL_VERSION = 'v0.9';
+const SUPA_URL = 'https://ebgljksgatvysgjjfyem.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImViZ2xqa3NnYXR2eXNnampmeWVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjM3MzAsImV4cCI6MjA5Nzg5OTczMH0.O9q_ZRwAETCofkI_bulSXTsvbDi4057f6ig1-rRIXJE';
+const BOXEN = ['6005', '6009'];
+
+let sb = null;
+let currentUser = null;
+let artikelListe = [];   // nl_artikel
+let palettenListe = [];  // nl_palette
+let bewegungen = [];     // nl_bewegung (nicht gelöscht)
+let anforderungen = [];  // nl_anforderung, nur offene
+let namenMap = {};       // user_id → Anzeigename
+let aktTab = 'anfordern';
+let suchText = '';
+const TABS = ['anfordern', 'offen', 'prognose', 'auto', 'bestand', 'paletten'];
+// Hochrechnung
+const MARKT_START = '2026-11-23';
+const MARKT_ENDE = '2026-12-23';
+const TAGESWECHSEL_STUNDE = 4;   // bis 4 Uhr nachts zählt noch der Vortag
+const MIN_TAGE_PROGNOSE = 3;
+const ENDSPURT_AB = '2026-12-19';   // ab hier Räumungsliste im Prognose-Tab
+const ZIEL_KISTEN_JE_BUDE = 20;
+let raeumenZeigen = false;
+const PROGNOSE_STANDARD = { tag: [1.4, 0.6, 0.6, 0.7, 0.8, 1.2, 1.8], wachstum: 0.10, knapp_tage: 5, ueberhang: 1.3 };
+const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+let prognoseCfg = Object.assign({}, PROGNOSE_STANDARD);
+// Offline (nur Lager-Buchungen): Lese-Cache + Warteschlange
+const LS_CACHE = 'nl_cache_v1';
+const LS_OUTBOX = 'nl_outbox_v1';
+const NETZ_TIMEOUT_MS = 8000;
+let offlineStand = null;   // ISO-Zeit des Cache-Stands, wenn gerade offline angezeigt
+
+/* ── HILFSFUNKTIONEN ────────────────────────────────────────── */
+function el(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function toast(msg, art) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.className = art === 'err' ? 'show err' : 'show';
+  clearTimeout(toast._tm);
+  toast._tm = setTimeout(() => { t.className = ''; }, 2600);
+}
+// Stück → "3 Kisten + 25 Stk" (Lager denkt in Kisten, intern zählen Stück)
+function kistenText(stueck, proKiste) {
+  if (!stueck) return '0';
+  const ki = Math.floor(stueck / proKiste), rest = stueck % proKiste;
+  const teile = [];
+  if (ki) teile.push(ki + (ki === 1 ? ' Kiste' : ' Kisten'));
+  if (rest) teile.push(rest + ' Stk');
+  return teile.join(' + ');
+}
+function normal(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+function groessenRang(g) { return { '0,04': 0, '0,05': 0, '0,2': 1, '0,5': 2, '0,75': 3 }[g] ?? 9; }
+// Lagerplatz-Kurzform, z. B. "P3" oder "lose Ware" (Bezeichnung statt Nummer, falls gesetzt)
+function palKurz(p) { return p.bezeichnung ? p.bezeichnung : 'P' + p.nummer; }
+function palLang(p) { return p.bezeichnung ? p.bezeichnung : 'Palette ' + p.nummer; }
+
+/* ── INIT ───────────────────────────────────────────────────── */
+window.addEventListener('DOMContentLoaded', async () => {
+  const theme = localStorage.getItem('mf_theme') || 'braun';
+  if (theme !== 'braun') document.documentElement.setAttribute('data-theme', theme);
+  document.title = 'WM Köln';
+
+  window.addEventListener('online', () => ladeUndZeichne());
+  sb = supabase.createClient(SUPA_URL, SUPA_KEY, {
+    // Hartes Timeout: bei einem Balken im Lager hängen Requests sonst minutenlang
+    global: { fetch: fetchMitTimeout },
+    // Eigener Speicher-Schlüssel: sonst kollidiert die Session mit den
+    // anderen Modulen auf derselben Domain (GitHub Pages, iOS Safari).
+    auth: { storageKey: 'nl-auth-token' },
+  });
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT' || !session) zeigeLogin();
+  });
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) await pruefeZugangUndStart(session.user);
+  else zeigeLogin();
+});
+
+function zeigeLogin() {
+  el('screen-login').classList.remove('hidden');
+  el('screen-sperre').classList.add('hidden');
+  el('screen-app').classList.add('hidden');
+}
+
+async function doLogin() {
+  el('login-error').textContent = '';
+  const email = el('login-email').value.trim();
+  const pw = el('login-pw').value;
+  if (!email || !pw) { el('login-error').textContent = 'Bitte E-Mail und Passwort eingeben.'; return; }
+  const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+  if (error) { el('login-error').textContent = 'Anmeldung fehlgeschlagen.'; return; }
+  await pruefeZugangUndStart(data.user);
+}
+
+async function doLogout() {
+  // scope 'local': meldet nur dieses Modul ab, nicht die Haupt-App
+  await sb.auth.signOut({ scope: 'local' });
+  zeigeLogin();
+}
+
+async function pruefeZugangUndStart(user) {
+  currentUser = user;
+  // Zugang = Admin oder Eintrag in nl_zugang (dieselbe Regel wie nl_darf() in der DB)
+  const [rr, rz] = await Promise.all([
+    sb.from('user_rolle').select('rolle').eq('user_id', user.id),
+    sb.from('nl_zugang').select('user_id').eq('user_id', user.id),
+  ]);
+  const istAdmin = (rr.data || []).some(r => r.rolle === 'admin');
+  const hatZugang = (rz.data || []).length > 0;
+  if (!istAdmin && !hatZugang) {
+    el('screen-login').classList.add('hidden');
+    el('screen-app').classList.add('hidden');
+    el('screen-sperre').classList.remove('hidden');
+    return;
+  }
+  el('screen-login').classList.add('hidden');
+  el('screen-sperre').classList.add('hidden');
+  el('screen-app').classList.remove('hidden');
+  el('header-sub').textContent = 'Weihnachtsmarkt 23.11.–23.12. · ' + NL_VERSION;
+  await pruefePasswortPflicht();
+  await ladeUndZeichne();
+}
+
+/* ── ERSTANMELDUNG: EIGENES PASSWORT SETZEN ─────────────────── */
+// Gleiche Logik wie Haupt-App und lager.html (app_metadata.passwort_gesetzt)
+async function pruefePasswortPflicht() {
+  if (currentUser?.app_metadata?.passwort_gesetzt !== false) return;
+  try {
+    const { data: u } = await sb.auth.getUser();
+    if (u?.user) {
+      currentUser = u.user;
+      if (currentUser.app_metadata?.passwort_gesetzt !== false) return;
+    }
+  } catch (e) { console.warn('Passwortstatus nicht prüfbar', e); }
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg"><div class="modal">
+      <div class="modal-titel">🔑 Eigenes Passwort setzen</div>
+      <div class="modal-text">Das vergebene Passwort ist ein Einmal-Passwort.
+        Bitte jetzt ein eigenes festlegen (mindestens 8 Zeichen).</div>
+      <input type="password" id="pw-neu" placeholder="Neues Passwort" autocomplete="new-password">
+      <input type="password" id="pw-neu2" placeholder="Wiederholen" autocomplete="new-password">
+      <div id="pw-fehler"></div>
+      <button class="btn btn-primary btn-full" id="btn-pw" onclick="passwortSpeichern()">Passwort setzen</button>
+    </div></div>`;
+}
+
+async function passwortSpeichern() {
+  const pw1 = el('pw-neu').value, pw2 = el('pw-neu2').value;
+  const fehler = t => { el('pw-fehler').textContent = t; };
+  if (pw1.length < 8) return fehler('Mindestens 8 Zeichen.');
+  if (pw1 !== pw2)    return fehler('Die beiden Eingaben stimmen nicht überein.');
+  const btn = el('btn-pw');
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    const res = await fetch(SUPA_URL + '/functions/v1/passwort-setzen', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+      body: JSON.stringify({ passwort: pw1 }),
+    });
+    const j = await res.json();
+    if (!res.ok || !j.ok) { fehler(j.error || 'Konnte nicht gespeichert werden.'); return; }
+    const { data: sess } = await sb.auth.signInWithPassword({ email: currentUser.email, password: pw1 });
+    if (sess?.user) currentUser = sess.user;
+    el('modal-halter').innerHTML = '';
+    toast('✓ Passwort gesetzt');
+  } catch (e) {
+    fehler('Passwort konnte nicht gesetzt werden. Bitte später erneut versuchen.');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Passwort setzen';
+  }
+}
+
+/* ── DATEN ──────────────────────────────────────────────────── */
+async function ladeUndZeichne(mitHinweis) {
+  if (!artikelListe.length) el('inhalt').innerHTML = '<div class="leer">Lade …</div>';
+  await syncOutbox();
+  const [ra, rp, rb, rf, rn, re] = await Promise.all([
+    sb.from('nl_artikel').select('*').is('geloescht_am', null),
+    sb.from('nl_palette').select('*').is('geloescht_am', null).order('nummer'),
+    sb.from('nl_bewegung').select('id, artikel_id, palette_id, art, stueck, erstellt_am').is('geloescht_am', null),
+    sb.from('nl_anforderung').select('*').eq('status', 'offen').is('geloescht_am', null).order('erstellt_am'),
+    sb.from('profile').select('id, anzeigename'),
+    sb.from('nl_einstellung').select('wert').eq('schluessel', 'prognose').maybeSingle(),
+  ]);
+  const fehler = ra.error || rp.error || rb.error || rf.error;
+  if (fehler) {
+    console.error(fehler);
+    // Nur bei Netzfehlern auf den Cache zurückfallen – ein Serverfehler (z. B. RLS)
+    // darf nicht als "alter Stand" verschleiert werden.
+    const cache = istNetzfehler(fehler) ? cacheLesen() : null;
+    if (cache) {
+      artikelListe = cache.artikel; palettenListe = cache.paletten;
+      bewegungen = cache.bewegungen; anforderungen = cache.anforderungen;
+      if (cache.prognoseCfg) prognoseCfg = cache.prognoseCfg;
+      offlineStand = cache.zeit;
+      outboxLokalAnwenden();
+      zeichne();
+      return;
+    }
+    el('inhalt').innerHTML = '<div class="leer">Daten konnten nicht geladen werden.<br>Bitte Verbindung prüfen und 🔄 tippen.</div>';
+    return;
+  }
+  offlineStand = null;
+  artikelListe = (ra.data || []).sort((a, b) =>
+    a.name.localeCompare(b.name, 'de') || groessenRang(a.groesse) - groessenRang(b.groesse));
+  palettenListe = rp.data || [];
+  bewegungen = rb.data || [];
+  anforderungen = rf.data || [];
+  // Profile sind evtl. nicht alle lesbar (RLS) – dann fehlt nur der Name, kein Fehler
+  namenMap = {};
+  for (const n of (rn.data || [])) namenMap[n.id] = n.anzeigename;
+  if (re.data && re.data.wert) prognoseCfg = Object.assign({}, PROGNOSE_STANDARD, re.data.wert);
+  // Leere Antwort trotz Zugang = vermutlich fehlende RLS-Policy, nicht "Lager leer"
+  if (!artikelListe.length) {
+    el('inhalt').innerHTML = '<div class="leer">Keine Artikel sichtbar.<br>Falls das unerwartet ist: Zugang/Berechtigung prüfen.</div>';
+    return;
+  }
+  // Noch nicht übertragene Buchungen weiter anzeigen
+  outboxLokalAnwenden();
+  cacheSchreiben();
+  zeichne();
+  if (mitHinweis) toast('✓ Aktualisiert');
+}
+
+// Bestand je Artikel und je Palette (Summe des Journals). Schlüssel "auto" = Reserve im Auto.
+function bestandsIndex() {
+  const proArtikel = {}, proOrt = {};
+  for (const b of bewegungen) {
+    proArtikel[b.artikel_id] = (proArtikel[b.artikel_id] || 0) + b.stueck;
+    const ort = b.palette_id || 'auto';
+    proOrt[b.artikel_id] = proOrt[b.artikel_id] || {};
+    proOrt[b.artikel_id][ort] = (proOrt[b.artikel_id][ort] || 0) + b.stueck;
+  }
+  return { proArtikel, proOrt };
+}
+function paletteVon(id) { return palettenListe.find(p => p.id === id); }
+
+/* ── ANSICHTEN ──────────────────────────────────────────────── */
+function zeigeTab(tab) {
+  aktTab = tab;
+  for (const x of TABS) el('tab-' + x).classList.toggle('active', tab === x);
+  zeichne();
+}
+function zeichne() {
+  el('tab-offen').textContent = anforderungen.length ? `Pickliste (${anforderungen.length})` : 'Pickliste';
+  const ob = outboxLesen().length;
+  el('header-sub').textContent = offlineStand
+    ? `⚠️ Offline · Stand ${uhrzeit(offlineStand)}${ob ? ' · ' + ob + ' Buchung(en) wartet' : ''}`
+    : (ob ? `⏳ ${ob} Buchung(en) noch nicht übertragen · ` : '') + 'Weihnachtsmarkt 23.11.–23.12. · ' + NL_VERSION;
+  if (aktTab === 'paletten') zeichnePaletten();
+  else if (aktTab === 'bestand') zeichneBestand();
+  else if (aktTab === 'offen') zeichnePickliste();
+  else if (aktTab === 'prognose') zeichnePrognose();
+  else if (aktTab === 'auto') zeichneAuto();
+  else zeichneAnfordern();
+}
+
+function zeichneBestand() {
+  const { proArtikel } = bestandsIndex();
+  const gesamtKisten = artikelListe.reduce((s, a) => s + (proArtikel[a.id] || 0) / a.pro_kiste, 0);
+
+  const h = `<input class="suche" type="search" placeholder="Artikel suchen …" value="${esc(suchText)}"
+            oninput="suchText=this.value; zeichneBestandListe()">
+           <div class="summe">${artikelListe.length} Artikel · insgesamt ca. ${Math.round(gesamtKisten)} Kisten im Lager · antippen zum Zählen/Korrigieren</div>
+           <div id="bestand-liste"></div>`;
+  el('inhalt').innerHTML = h;
+  zeichneBestandListe();
+}
+
+function zeichneBestandListe() {
+  const { proArtikel, proOrt } = bestandsIndex();
+  const such = normal(suchText);
+  const liste = artikelListe.filter(a => !such || normal(a.name + ' ' + a.groesse).includes(such));
+  if (!liste.length) { el('bestand-liste').innerHTML = '<div class="leer">Kein Artikel gefunden.</div>'; return; }
+  el('bestand-liste').innerHTML = liste.map(a => {
+    const stk = proArtikel[a.id] || 0;
+    const orte = Object.entries(proOrt[a.id] || {}).filter(([, n]) => n > 0).map(([ort, n]) => {
+      if (ort === 'auto') return `<span class="chip">🚐 Auto: ${esc(kistenText(n, a.pro_kiste))}</span>`;
+      const p = paletteVon(ort);
+      return `<span class="chip">${p ? esc(p.box) + ' · ' + esc(palKurz(p)) : '?'}: ${esc(kistenText(n, a.pro_kiste))}</span>`;
+    }).join('');
+    let zusatz = '';
+    if (!a.nachschub) zusatz = '<span class="chip">kein Nachschub im Lager</span>';
+    else if (stk <= 0) zusatz = '<span class="chip warn">Lager leer</span>';
+    return `<div class="zeile tippbar${stk <= 0 ? ' ohne' : ''}" onclick="artikelDialog('${a.id}')">
+      <div class="zeile-kopf">
+        <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        <div class="zeile-menge">${esc(kistenText(stk, a.pro_kiste))}<small>${stk} Stk · ${a.pro_kiste}/Kiste</small></div>
+      </div>
+      ${(orte || zusatz) ? `<div class="orte">${orte}${zusatz}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function zeichnePaletten() {
+  const { proOrt } = bestandsIndex();
+  let h = '';
+  for (const box of BOXEN) {
+    const pals = palettenListe.filter(p => p.box === box);
+    h += `<div class="kat-kopf" style="display:flex;justify-content:space-between;align-items:center">Box ${box}
+      <button class="btn btn-klein" onclick="paletteAnlegen('${box}')">＋ Palette</button></div>`;
+    if (!pals.length) {
+      h += `<div class="leer" style="padding:14px">Keine Paletten erfasst.</div>`;
+      continue;
+    }
+    for (const p of pals) {
+      const posten = artikelListe
+        .map(a => ({ a, n: (proOrt[a.id] || {})[p.id] || 0 }))
+        .filter(x => x.n > 0);
+      const kisten = posten.reduce((s, x) => s + x.n / x.a.pro_kiste, 0);
+      h += `<div class="zeile">
+        <div class="palette-kopf">
+          <div><div class="palette-titel">${esc(palLang(p))}</div>
+               <div class="palette-sub">${posten.length} Posten · ca. ${Math.round(kisten)} Kisten</div></div>
+          <button class="btn btn-klein" onclick="paletteVerschiebenDialog('${p.id}')">↔ Box</button>
+        </div>
+        ${posten.map(x => `<div class="palette-pos"><span>${esc(x.a.name)} ${esc(x.a.groesse)}</span>
+          <span>${esc(kistenText(x.n, x.a.pro_kiste))}</span></div>`).join('') || '<div class="palette-sub">leer</div>'}
+      </div>`;
+    }
+  }
+  el('inhalt').innerHTML = h;
+}
+
+
+/* ── ANFORDERN (Bude) ───────────────────────────────────────── */
+// Eine Anforderung gilt immer für BEIDE Buden. 1 Kiste = Normalfall,
+// 2 Kisten = 1 in die Bude + 1 als Reserve ins Auto.
+function uuidv7() {
+  const ms = Date.now();
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  for (let i = 0; i < 6; i++) b[i] = Math.floor(ms / Math.pow(2, 8 * (5 - i))) & 0xff;
+  b[6] = 0x70 | (b[6] & 0x0f);
+  b[8] = 0x80 | (b[8] & 0x3f);
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+function offeneAnforderung(artikelId) { return anforderungen.find(f => f.artikel_id === artikelId); }
+function artikelVon(id) { return artikelListe.find(a => a.id === id); }
+function wer(userId) {
+  if (userId && currentUser && userId === currentUser.id) return 'dir';
+  return namenMap[userId] || '';
+}
+function uhrzeit(iso) {
+  const d = new Date(iso);
+  const heute = new Date();
+  const hm = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === heute.toDateString()) return hm;
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + ' ' + hm;
+}
+
+function zeichneAnfordern() {
+  el('inhalt').innerHTML = `
+    <input class="suche" type="search" placeholder="Artikel suchen …" value="${esc(suchText)}"
+      oninput="suchText=this.value; zeichneAnfordernListe()">
+    <div class="summe">Antippen zum Anfordern · gilt für beide Buden</div>
+    <div id="anfordern-liste"></div>`;
+  zeichneAnfordernListe();
+}
+
+function zeichneAnfordernListe() {
+  const idxA = bestandsIndex();
+  const proArtikel = idxA.proArtikel;
+  const progIdx = prognoseAlle(idxA);
+  const such = normal(suchText);
+  const liste = artikelListe.filter(a => !such || normal(a.name + ' ' + a.groesse).includes(such));
+  if (!liste.length) { el('anfordern-liste').innerHTML = '<div class="leer">Kein Artikel gefunden.</div>'; return; }
+  el('anfordern-liste').innerHTML = liste.map(a => {
+    const stk = proArtikel[a.id] || 0;
+    const f = offeneAnforderung(a.id);
+    const bestellbar = a.nachschub && stk > 0;
+    let chips = '';
+    if (f) chips += `<span class="chip ok">✓ angefordert: ${f.kisten === 2 ? '1 + 1 Reserve' : '1 Kiste'}</span>`;
+    const autoStk = (idxA.proOrt[a.id] || {}).auto || 0;
+    if (autoStk > 0) chips += `<span class="chip">🚐 im Auto: ${esc(kistenText(autoStk, a.pro_kiste))}</span>`;
+    const pg = progIdx ? progIdx[a.id] : null;
+    if (pg && (pg.status === 'rot' || pg.status === 'knapp')) chips += `<span class="chip warn">⚠️ reicht bis ca. ${esc(datumKurz(pg.reichtBis))}</span>`;
+    if (!a.nachschub) chips += '<span class="chip">kein Nachschub im Lager</span>';
+    else if (stk <= 0) chips += '<span class="chip warn">Lager leer</span>';
+    else if (stk < a.pro_kiste) chips += '<span class="chip warn">nur noch Anbruch</span>';
+    const klick = (bestellbar || f) ? ` onclick="anfordernDialog('${a.id}')"` : '';
+    return `<div class="zeile${bestellbar || f ? ' tippbar' : ' ohne'}${f ? ' angefordert' : ''}"${klick}>
+      <div class="zeile-kopf">
+        <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        <div class="zeile-menge">${esc(kistenText(stk, a.pro_kiste))}<small>im Lager</small></div>
+      </div>
+      ${chips ? `<div class="orte">${chips}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+let dialogKisten = 1;
+function anfordernDialog(artikelId) {
+  const a = artikelVon(artikelId);
+  if (!a) return;
+  const { proArtikel } = bestandsIndex();
+  const stk = proArtikel[a.id] || 0;
+  const f = offeneAnforderung(a.id);
+  dialogKisten = f ? f.kisten : 1;
+  // Reserve nur anbieten, wenn mehr als eine Kiste im Lager ist
+  const reserveMoeglich = stk > a.pro_kiste;
+  if (!reserveMoeglich && dialogKisten === 2) dialogKisten = 1;
+  let hinweis = '';
+  if (stk <= 0) hinweis = '<div class="hinweis-box">Das Lager ist für diesen Artikel leer.</div>';
+  else if (stk < a.pro_kiste) hinweis = `<div class="hinweis-box">Im Lager ist nur noch ein Anbruch (${stk} Stk).</div>`;
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">${esc(a.name)} ${esc(a.groesse)}</div>
+      <div class="modal-text">Im Lager: <b>${esc(kistenText(stk, a.pro_kiste))}</b> · gilt für beide Buden</div>
+      ${hinweis}
+      ${f ? `<div class="modal-text">Bereits angefordert von ${esc(wer(f.erstellt_von) || '–')} um ${esc(uhrzeit(f.erstellt_am))}.</div>` : ''}
+      <div class="wahl">
+        <button class="btn${dialogKisten === 1 ? ' an' : ''}" id="wahl-1" onclick="waehleKisten(1)">1 Kiste</button>
+        <button class="btn${dialogKisten === 2 ? ' an' : ''}" id="wahl-2" onclick="waehleKisten(2)"${reserveMoeglich ? '' : ' disabled'}>1 + 1 Reserve 🚐</button>
+      </div>
+      <textarea id="anf-notiz" rows="2" placeholder="Notiz (optional)">${esc(f ? f.notiz || '' : '')}</textarea>
+      <button class="btn btn-primary btn-full" id="btn-anfordern" onclick="anforderungSpeichern('${a.id}')">${f ? 'Ändern' : 'Anfordern'}</button>
+      ${f ? `<button class="btn btn-full" onclick="anforderungStornieren('${f.id}')">Anforderung zurücknehmen</button>` : ''}
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+function waehleKisten(n) {
+  dialogKisten = n;
+  el('wahl-1').classList.toggle('an', n === 1);
+  el('wahl-2').classList.toggle('an', n === 2);
+}
+
+async function anforderungSpeichern(artikelId) {
+  const btn = el('btn-anfordern');
+  btn.disabled = true;
+  const notiz = el('anf-notiz').value.trim() || null;
+  const f = offeneAnforderung(artikelId);
+  let error;
+  if (f) {
+    ({ error } = await sb.from('nl_anforderung').update({ kisten: dialogKisten, notiz }).eq('id', f.id));
+  } else {
+    ({ error } = await sb.from('nl_anforderung').insert({
+      id: uuidv7(), artikel_id: artikelId, kisten: dialogKisten, notiz, erstellt_von: currentUser.id,
+    }));
+  }
+  if (error) {
+    console.error(error);
+    btn.disabled = false;
+    // 23505 = jemand anderes hat den Artikel gerade angefordert
+    if (error.code === '23505') {
+      toast('Wurde gerade schon angefordert – Liste wird aktualisiert.', 'err');
+      modalZu(); await ladeUndZeichne();
+    } else {
+      toast('Speichern fehlgeschlagen – bitte Verbindung prüfen.', 'err');
+    }
+    return;
+  }
+  modalZu();
+  toast(f ? '✓ Anforderung geändert' : '✓ Angefordert');
+  await ladeUndZeichne();
+}
+
+async function anforderungStornieren(id) {
+  const { error } = await sb.from('nl_anforderung').update({ status: 'storniert' }).eq('id', id);
+  if (error) { console.error(error); toast('Zurücknehmen fehlgeschlagen – bitte Verbindung prüfen.', 'err'); return; }
+  modalZu();
+  toast('Anforderung zurückgenommen');
+  await ladeUndZeichne();
+}
+
+/* ── PICKLISTE & BUCHUNG (Lager) ────────────────────────────── */
+// Plant, woher die Ware einer Anforderung kommt:
+//  1. Kiste für die Bude: zuerst aus der Auto-Reserve, sonst vom Lager (Entnahme)
+//  2. bei "1 + 1": eine weitere Kiste vom Lager ins Auto (Reserve, noch kein Verkauf)
+// Paletten mit dem kleinsten Bestand zuerst – so werden Anbrüche und Paletten leer.
+function planePosten(f, idx) {
+  const a = artikelVon(f.artikel_id);
+  const orte = Object.assign({}, (idx || bestandsIndex()).proOrt[f.artikel_id] || {});
+  const zeilen = [];
+  const palReihe = () => palettenListe
+    .filter(p => (orte[p.id] || 0) > 0)
+    .sort((x, y) => orte[x.id] - orte[y.id] || x.box.localeCompare(y.box) || x.nummer - y.nummer);
+  const vomLager = (menge, zweck) => {
+    let rest = menge;
+    for (const p of palReihe()) {
+      if (rest <= 0) break;
+      const n = Math.min(rest, orte[p.id]);
+      orte[p.id] -= n; rest -= n;
+      zeilen.push({ palette: p, stueck: n, zweck });
+    }
+    return menge - rest;
+  };
+  let budeFehlt = a.pro_kiste;
+  const auto = orte.auto || 0;
+  if (auto > 0) {
+    const n = Math.min(auto, budeFehlt);
+    orte.auto -= n; budeFehlt -= n;
+    zeilen.push({ palette: null, stueck: n, zweck: 'bude_aus_auto' });
+  }
+  if (budeFehlt > 0) budeFehlt -= vomLager(budeFehlt, 'bude');
+  let reserveFehlt = 0;
+  if (f.kisten === 2) reserveFehlt = a.pro_kiste - vomLager(a.pro_kiste, 'reserve');
+  return { artikel: a, zeilen, budeFehlt, reserveFehlt };
+}
+
+// Plan → Buchungszeilen für nl_anforderung_buchen (IDs clientseitig, idempotent)
+function postenAusPlan(plan) {
+  const posten = [];
+  for (const z of plan.zeilen) {
+    if (z.zweck === 'bude_aus_auto') {
+      posten.push({ id: uuidv7(), palette_id: null, art: 'reserve_bude', stueck: -z.stueck });
+    } else if (z.zweck === 'bude') {
+      posten.push({ id: uuidv7(), palette_id: z.palette.id, art: 'entnahme', stueck: -z.stueck });
+    } else {
+      posten.push({ id: uuidv7(), palette_id: z.palette.id, art: 'reserve', stueck: -z.stueck });
+      posten.push({ id: uuidv7(), palette_id: null, art: 'reserve', stueck: z.stueck });
+    }
+  }
+  return posten;
+}
+
+function ortSchluessel(plan) {
+  const z = plan.zeilen.find(x => x.palette);
+  if (z) return (z.palette.box === '6005' ? '0' : '1') + String(z.palette.nummer).padStart(3, '0');
+  return plan.zeilen.length ? '2' : '3';
+}
+
+function zeichnePickliste() {
+  if (!anforderungen.length) {
+    el('inhalt').innerHTML = '<div class="leer">Nichts zu holen.<br>Unter „Anfordern“ Artikel antippen.</div>';
+    return;
+  }
+  const idx = bestandsIndex();
+  const plaene = anforderungen.map(f => ({ f, plan: planePosten(f, idx) }))
+    .filter(x => x.plan.artikel)
+    .sort((x, y) => ortSchluessel(x.plan).localeCompare(ortSchluessel(y.plan)));
+  const kisten = anforderungen.reduce((s, f) => s + f.kisten, 0);
+  let h = `<div class="summe">${anforderungen.length} Artikel · ${kisten} Kisten · sortiert nach Laufweg</div>`;
+  let gruppe = '';
+  for (const { f, plan } of plaene) {
+    const s = ortSchluessel(plan);
+    const g = s[0] === '0' ? 'Box 6005' : s[0] === '1' ? 'Box 6009' : s[0] === '2' ? 'Nur aus dem Auto' : 'Nicht verfügbar';
+    if (g !== gruppe) { h += `<div class="kat-kopf">${g}</div>`; gruppe = g; }
+    const a = plan.artikel;
+    const zeilen = plan.zeilen.map(z => {
+      const ort = z.palette ? `📍 ${esc(z.palette.box)} · ${esc(palLang(z.palette))}` : '🚐 Auto-Reserve';
+      const wohin = z.zweck === 'reserve' ? ' → ins Auto (Reserve)' : ' → Bude';
+      return `<div class="palette-pos"><span>${ort}${wohin}</span><span>${esc(kistenText(z.stueck, a.pro_kiste))}</span></div>`;
+    }).join('');
+    let warn = '';
+    if (plan.budeFehlt > 0 && !plan.zeilen.length) warn = '<div class="hinweis-box">Nicht mehr im Lager.</div>';
+    else if (plan.budeFehlt > 0 || plan.reserveFehlt > 0) warn = '<div class="hinweis-box">Nicht genug Bestand – es wird nur gebucht, was da ist.</div>';
+    const von = wer(f.erstellt_von);
+    h += `<div class="zeile">
+      <div class="zeile-kopf" onclick="anfordernDialog('${a.id}')" style="cursor:pointer">
+        <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        <div class="zeile-menge">${f.kisten === 2 ? '1 + 1 🚐' : '1 Kiste'}</div>
+      </div>
+      <div class="palette-sub" style="margin:3px 0 6px">${esc(uhrzeit(f.erstellt_am))}${von ? ' · von ' + esc(von) : ''}${f.notiz ? ' · 📝 ' + esc(f.notiz) : ''}</div>
+      ${zeilen}${warn}
+      <div style="display:flex;gap:8px;margin-top:9px">
+        ${plan.zeilen.length
+          ? `<button class="btn btn-primary" style="flex:1" id="btn-buchen-${f.id}" onclick="anforderungBuchen('${f.id}')">✓ Im Auto</button>`
+          : `<button class="btn" style="flex:1" onclick="anforderungStornieren('${f.id}')">Anforderung schließen</button>`}
+      </div>
+    </div>`;
+  }
+  el('inhalt').innerHTML = h;
+}
+
+async function anforderungBuchen(id) {
+  const f = anforderungen.find(x => x.id === id);
+  if (!f) return;
+  const btn = el('btn-buchen-' + id);
+  if (btn) btn.disabled = true;
+  const eintrag = { anforderung_id: id, artikel_id: f.artikel_id, posten: postenAusPlan(planePosten(f)) };
+  const { data, error } = await sb.rpc('nl_anforderung_buchen', { p_anforderung: id, p_posten: eintrag.posten });
+  if (error) {
+    if (istNetzfehler(error)) {
+      // Kein Netz im Lager: vormerken, lokal sofort abbuchen, später senden
+      outboxAdd(eintrag);
+      lokalAnwenden(eintrag);
+      cacheSchreiben();
+      zeichne();
+      toast('📡 Kein Netz – Buchung wird später übertragen');
+      return;
+    }
+    console.error(error);
+    if (btn) btn.disabled = false;
+    toast(error.code === 'P0001' ? 'Bestand hat sich geändert – Liste wird neu geladen.' : 'Buchen fehlgeschlagen.', 'err');
+    await ladeUndZeichne();
+    return;
+  }
+  toast(data === 'schon_erledigt' ? 'War schon gebucht' : '✓ Abgebucht');
+  await ladeUndZeichne();
+}
+
+/* ── OFFLINE-SCHICHT (bewusst klein) ────────────────────────── */
+function fetchMitTimeout(url, opt) {
+  const ctrl = new AbortController();
+  const tm = setTimeout(() => ctrl.abort(), NETZ_TIMEOUT_MS);
+  return fetch(url, Object.assign({}, opt, { signal: ctrl.signal })).finally(() => clearTimeout(tm));
+}
+// Netzfehler haben keinen Postgres-Code; Serverfehler (RLS, Constraint, P0001 …) schon
+function istNetzfehler(e) {
+  if (!e) return false;
+  if (e.code && /^[0-9A-Z]{5}$/.test(e.code)) return false;
+  if (e.code === 'PGRST301' || (e.code || '').startsWith('PGRST')) return false;
+  return /fetch|network|abort|timeout|load failed|offline/i.test(String(e.message || e));
+}
+function outboxLesen() {
+  try { return JSON.parse(localStorage.getItem(LS_OUTBOX) || '[]'); } catch (e) { return []; }
+}
+function outboxSchreiben(liste) {
+  try { localStorage.setItem(LS_OUTBOX, JSON.stringify(liste)); } catch (e) { console.warn('Outbox nicht speicherbar', e); }
+}
+function outboxAdd(eintrag) {
+  const l = outboxLesen();
+  if (!l.some(x => x.anforderung_id === eintrag.anforderung_id)) l.push(eintrag);
+  outboxSchreiben(l);
+}
+// Sendet wartende Buchungen der Reihe nach. Echte Serverfehler bleiben NICHT
+// in der Warteschlange (sonst scheitern sie ewig), sondern werden gemeldet.
+async function syncOutbox() {
+  const l = outboxLesen();
+  if (!l.length) return;
+  const rest = [];
+  for (let i = 0; i < l.length; i++) {
+    const x = l[i];
+    const { error } = await sb.rpc('nl_anforderung_buchen', { p_anforderung: x.anforderung_id, p_posten: x.posten });
+    if (error && istNetzfehler(error)) { rest.push(...l.slice(i)); break; }
+    if (error) {
+      console.error('Buchung verworfen', x, error);
+      const a = artikelVon(x.artikel_id);
+      toast(`Offline-Buchung ${a ? a.name + ' ' + a.groesse : ''} abgelehnt – bitte prüfen.`, 'err');
+    }
+  }
+  outboxSchreiben(rest);
+  if (l.length > rest.length && !rest.length) toast('✓ Offline-Buchungen übertragen');
+}
+function lokalAnwenden(x) {
+  anforderungen = anforderungen.filter(f => f.id !== x.anforderung_id);
+  for (const p of x.posten) {
+    if (!bewegungen.some(b => b.id === p.id)) {
+      bewegungen.push({ id: p.id, artikel_id: x.artikel_id, palette_id: p.palette_id, art: p.art,
+                        stueck: p.stueck, erstellt_am: new Date().toISOString() });
+    }
+  }
+}
+function outboxLokalAnwenden() { for (const x of outboxLesen()) lokalAnwenden(x); }
+function cacheSchreiben() {
+  try {
+    localStorage.setItem(LS_CACHE, JSON.stringify({
+      zeit: offlineStand || new Date().toISOString(),
+      artikel: artikelListe, paletten: palettenListe, bewegungen, anforderungen, prognoseCfg,
+    }));
+  } catch (e) { console.warn('Cache nicht speicherbar', e); }
+}
+function cacheLesen() {
+  try { return JSON.parse(localStorage.getItem(LS_CACHE) || 'null'); } catch (e) { return null; }
+}
+
+
+/* ── HOCHRECHNUNG ───────────────────────────────────────────── */
+// Annahme (Andy): Was aus dem Lager geholt wird, ist verkauft. Verkauf verläuft
+// nicht linear: Tagesgewicht = Wochentagsfaktor × (1 + Wachstum)^Marktwoche.
+// Verbrauch = Entnahme vom Lager in die Bude + Auto → Bude
+// − Bude → Auto (passt nicht in die Bude, v0.7)
+// (die Reserve-Fahrt ins Auto zählt noch nicht). Buchungen vor Marktstart
+// (Erstbestückung) zählen nicht.
+function isoDatum(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function isoHeute() {
+  const d = new Date();
+  if (d.getHours() < TAGESWECHSEL_STUNDE) d.setDate(d.getDate() - 1);
+  return isoDatum(d);
+}
+function marktTage() {
+  const tage = [];
+  const d = new Date(MARKT_START + 'T12:00:00');
+  while (isoDatum(d) <= MARKT_ENDE) { tage.push({ iso: isoDatum(d), wd: d.getDay() }); d.setDate(d.getDate() + 1); }
+  return tage;
+}
+function tagesGewicht(i, wd) {
+  const f = Number(prognoseCfg.tag[wd]) || 0;
+  return f * Math.pow(1 + (Number(prognoseCfg.wachstum) || 0), Math.floor(i / 7));
+}
+function datumKurz(iso) {
+  if (!iso) return '';
+  const d = new Date(iso + 'T12:00:00');
+  return `${WD[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.`;
+}
+
+// Liefert je Artikel: status (keine|rot|knapp|gelb|gruen), Zahlen in Stück, reichtBis (ISO)
+function prognoseAlle(idx, heuteIso) {
+  const heute = heuteIso || isoHeute();
+  const tage = marktTage();
+  const vergangen = tage.filter(t => t.iso <= heute);
+  const rest = tage.filter(t => t.iso > heute);
+  const wBis = vergangen.reduce((s, t) => s + tagesGewicht(tage.indexOf(t), t.wd), 0);
+  const verbrauch = {};
+  for (const b of bewegungen) {
+    if (b.art !== 'entnahme' && b.art !== 'reserve_bude' && b.art !== 'bude_auto') continue;
+    const tag = isoDatum(new Date(b.erstellt_am));
+    if (tag < MARKT_START || tag > heute) continue;
+    verbrauch[b.artikel_id] = (verbrauch[b.artikel_id] || 0) - b.stueck;
+  }
+  const erg = {};
+  for (const a of artikelListe) {
+    const lager = (idx.proArtikel[a.id] || 0);
+    const v = verbrauch[a.id] || 0;
+    const p = { lager, verbrauch: v, restBedarf: null, reichtBis: null, nachKisten: 0, ueberKisten: 0, status: 'keine', grund: '' };
+    erg[a.id] = p;
+    if (!a.nachschub) { p.grund = 'kein Nachschub im Lager'; continue; }
+    if (vergangen.length < MIN_TAGE_PROGNOSE) {
+      p.grund = heute < MARKT_START ? 'Markt hat noch nicht begonnen' : `noch zu wenig Markttage (${vergangen.length})`;
+      continue;
+    }
+    if (v <= 0) { p.grund = 'bisher nichts nachgeholt'; continue; }
+    const rate = v / wBis;   // Stück je Gewichtseinheit
+    p.restBedarf = Math.round(rest.reduce((s, t) => s + rate * tagesGewicht(tage.indexOf(t), t.wd), 0));
+    // Reichweite: Tag, an dem der kumulierte Bedarf den Bestand übersteigt
+    let kum = 0;
+    p.reichtBis = MARKT_ENDE;
+    for (const t of rest) {
+      kum += rate * tagesGewicht(tage.indexOf(t), t.wd);
+      if (kum > lager) { p.reichtBis = t.iso; break; }
+    }
+    const fehlt = p.restBedarf - lager;
+    if (fehlt > 0) {
+      p.nachKisten = Math.ceil(fehlt / a.pro_kiste);
+      // rot = in wenigen Tagen leer, orange = reicht nur nicht bis zum Schluss
+      const tageBis = rest.findIndex(t => t.iso === p.reichtBis) + 1;
+      p.status = tageBis <= (Number(prognoseCfg.knapp_tage) || 5) ? 'rot' : 'knapp';
+    } else if (lager > p.restBedarf * (Number(prognoseCfg.ueberhang) || 1.3) && lager - p.restBedarf >= a.pro_kiste) {
+      p.status = 'gelb';
+      p.ueberKisten = Math.floor((lager - p.restBedarf) / a.pro_kiste);
+    } else {
+      p.status = 'gruen';
+    }
+  }
+  return erg;
+}
+
+function zeichnePrognose() {
+  const idx = bestandsIndex();
+  const pg = prognoseAlle(idx);
+  const heute = isoHeute();
+  const gruppen = [
+    ['rot', '🔴 Reicht nicht – bald leer', 'st-rot'],
+    ['knapp', '🟠 Reicht nicht bis 23.12.', 'st-knapp'],
+    ['gelb', '🟡 Überhang (Lager wird nicht leer)', 'st-gelb'],
+    ['gruen', '🟢 Passt', ''],
+    ['keine', '⚪ Keine Prognose', ''],
+  ];
+  const zaehl = s => artikelListe.filter(a => pg[a.id].status === s).length;
+  const cfgText = WD.map((w, i) => `${w} ${prognoseCfg.tag[i]}`).join(' · ');
+  let h = `<div class="summe">Stand ${esc(datumKurz(heute))} · Markt ${esc(datumKurz(MARKT_START))}–${esc(datumKurz(MARKT_ENDE))}<br>
+    Gewichte: ${esc(cfgText)} · +${Math.round(prognoseCfg.wachstum * 100)} %/Woche
+    <button class="btn btn-klein" style="margin-left:6px" onclick="prognoseEinstellungen()">⚙︎</button></div>`;
+  if (heute < MARKT_START || marktTage().filter(t => t.iso <= heute).length < MIN_TAGE_PROGNOSE) {
+    h += `<div class="hinweis-box">Die Hochrechnung startet nach ${MIN_TAGE_PROGNOSE} Markttagen. Grundlage sind die Entnahmen aus dem Lager ab ${esc(datumKurz(MARKT_START))}.</div>`;
+  }
+  h += endspurtKarte(idx, pg, heute);
+  h += `<div class="summe">🔴 ${zaehl('rot')} · 🟠 ${zaehl('knapp')} · 🟡 ${zaehl('gelb')} · 🟢 ${zaehl('gruen')} · ⚪ ${zaehl('keine')}</div>`;
+  for (const [st, titel, kl] of gruppen) {
+    const liste = artikelListe.filter(a => pg[a.id].status === st)
+      .sort((x, y) => (pg[x.id].reichtBis || '9').localeCompare(pg[y.id].reichtBis || '9'));
+    if (!liste.length) continue;
+    h += `<div class="kat-kopf">${titel}</div>`;
+    for (const a of liste) {
+      const p = pg[a.id];
+      const k = n => esc(kistenText(Math.max(0, n), a.pro_kiste));
+      let aussage = '';
+      if (st === 'rot' || st === 'knapp') aussage = `<span class="chip ${st === 'rot' ? 'rot' : 'warn'}">reicht bis ca. ${esc(datumKurz(p.reichtBis))} · nachbestellen ~${p.nachKisten} Kiste${p.nachKisten === 1 ? '' : 'n'}</span>`;
+      else if (st === 'gelb') aussage = `<span class="chip gelb">Überhang ~${p.ueberKisten} Kiste${p.ueberKisten === 1 ? '' : 'n'} am 23.12.</span>`;
+      else if (st === 'gruen') aussage = '<span class="chip gruen">reicht bis Marktende</span>';
+      else aussage = `<span class="chip">${esc(p.grund)}</span>`;
+      h += `<div class="zeile ${kl}">
+        <div class="zeile-kopf">
+          <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        </div>
+        ${st !== 'keine' ? `<div class="prog-zahlen">
+          <div>Lager<b>${k(p.lager)}</b></div>
+          <div>verkauft bisher<b>${k(p.verbrauch)}</b></div>
+          <div>Bedarf bis Ende<b>${k(p.restBedarf)}</b></div>
+        </div>` : ''}
+        <div class="orte">${aussage}</div>
+      </div>`;
+    }
+  }
+  el('inhalt').innerHTML = h;
+}
+
+function prognoseEinstellungen() {
+  const c = prognoseCfg;
+  // Anzeige Mo–So, gespeichert nach JS-getDay (0 = So)
+  const reihe = [1, 2, 3, 4, 5, 6, 0];
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">Prognose-Gewichte</div>
+      <div class="modal-text">Relativer Verkauf je Wochentag (1 = normal) und Anstieg von Woche zu Woche. Gilt für alle Geräte.</div>
+      <div class="cfg-raster">
+        ${reihe.map(i => `<label>${WD[i]}</label>`).join('')}
+        ${reihe.map(i => `<input type="number" inputmode="decimal" step="0.1" min="0" id="cfg-tag-${i}" value="${c.tag[i]}">`).join('')}
+      </div>
+      <label class="modal-text" for="cfg-wachstum">Anstieg je Woche in %</label>
+      <input type="number" inputmode="decimal" step="1" min="0" id="cfg-wachstum" value="${Math.round(c.wachstum * 100)}">
+      <label class="modal-text" for="cfg-knapp">„Bald leer“ = Reichweite unter … Tagen</label>
+      <input type="number" inputmode="numeric" step="1" min="1" id="cfg-knapp" value="${c.knapp_tage}">
+      <button class="btn btn-primary btn-full" id="btn-cfg" onclick="prognoseEinstellungenSpeichern()">Speichern</button>
+      <button class="btn btn-full" onclick="prognoseEinstellungenStandard()">Standardwerte</button>
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+function prognoseEinstellungenStandard() {
+  PROGNOSE_STANDARD.tag.forEach((v, i) => { el('cfg-tag-' + i).value = v; });
+  el('cfg-wachstum').value = Math.round(PROGNOSE_STANDARD.wachstum * 100);
+  el('cfg-knapp').value = PROGNOSE_STANDARD.knapp_tage;
+}
+async function prognoseEinstellungenSpeichern() {
+  const zahl = (id, min) => { const n = parseFloat(String(el(id).value).replace(',', '.')); return isFinite(n) && n >= min ? n : null; };
+  const tag = [0, 1, 2, 3, 4, 5, 6].map(i => zahl('cfg-tag-' + i, 0));
+  const wachstum = zahl('cfg-wachstum', 0);
+  const knapp = zahl('cfg-knapp', 1);
+  if (tag.some(x => x === null) || wachstum === null || knapp === null || tag.every(x => x === 0)) {
+    toast('Bitte gültige Zahlen eingeben.', 'err'); return;
+  }
+  const wert = Object.assign({}, prognoseCfg, { tag, wachstum: wachstum / 100, knapp_tage: Math.round(knapp) });
+  el('btn-cfg').disabled = true;
+  const { error } = await sb.from('nl_einstellung').upsert({ schluessel: 'prognose', wert });
+  if (error) { console.error(error); el('btn-cfg').disabled = false; toast('Speichern fehlgeschlagen – bitte Verbindung prüfen.', 'err'); return; }
+  prognoseCfg = wert;
+  modalZu();
+  toast('✓ Gewichte gespeichert');
+  zeichne();
+}
+
+
+/* ── ENDSPURT (Ziel: Lager leer, je Bude max. 20 Kisten) ────── */
+// Die App kennt den Bestand IN den Buden nicht – sie zeigt deshalb, wie viel
+// laut Prognose am 23.12. noch in Lager+Auto läge und zusätzlich in die Buden muss.
+function endspurtKarte(idx, pg, heute) {
+  let restKisten = 0, endeKisten = 0, ohneProg = 0;
+  for (const a of artikelListe) {
+    const stk = Math.max(0, idx.proArtikel[a.id] || 0);
+    if (!stk) continue;
+    restKisten += stk / a.pro_kiste;
+    const p = pg[a.id];
+    if (p.restBedarf === null) { endeKisten += stk / a.pro_kiste; ohneProg++; }
+    else endeKisten += Math.max(0, stk - p.restBedarf) / a.pro_kiste;
+  }
+  const endspurt = heute >= ENDSPURT_AB;
+  const ziel = 2 * ZIEL_KISTEN_JE_BUDE;
+  let h = `<div class="zeile endspurt">
+    <div class="zeile-kopf"><div class="zeile-name">🏁 Endspurt-Ziel: Lager leer, je Bude max. ${ZIEL_KISTEN_JE_BUDE} Kisten</div></div>
+    <div class="prog-zahlen">
+      <div>Lager + Auto jetzt<b>~${Math.round(restKisten)} Kisten</b></div>
+      <div>Rest am 23.12. (Prognose)<b>~${Math.round(endeKisten)} Kisten</b></div>
+      <div>Ziel gesamt<b>≤ ${ziel} Kisten</b></div>
+    </div>
+    <div class="modal-text" style="margin-top:6px">${
+      ohneProg ? `${ohneProg} Artikel ohne Prognose sind voll eingerechnet. ` : ''}Der Rest muss bis zum Ende in die Buden – zusammen mit dem, was dort ohnehin noch steht.${
+      endeKisten > ziel ? ` <b>Voraussichtlich ~${Math.round(endeKisten - ziel)} Kisten zu viel.</b>` : ''}</div>
+    <div style="margin-top:9px">${endspurt || raeumenZeigen
+      ? ''
+      : `<button class="btn btn-klein" onclick="raeumenZeigen=true; zeichne()">Räumungsliste jetzt zeigen</button>
+         <span class="palette-sub"> · automatisch ab ${esc(datumKurz(ENDSPURT_AB))}</span>`}</div>
+  </div>`;
+  if (endspurt || raeumenZeigen) h += raeumungsListe(idx);
+  return h;
+}
+
+function raeumungsListe(idx) {
+  const liste = artikelListe.filter(a => (idx.proArtikel[a.id] || 0) > 0);
+  if (!liste.length) return '<div class="hinweis-box">Lager und Auto sind leer. 🎉</div>';
+  // nach erster Palette sortiert (Laufweg)
+  const ersterOrt = a => {
+    const orte = idx.proOrt[a.id] || {};
+    const p = palettenListe.filter(x => (orte[x.id] || 0) > 0)
+      .sort((x, y) => x.box.localeCompare(y.box) || x.nummer - y.nummer)[0];
+    return p ? p.box + String(p.nummer).padStart(3, '0') : 'zzz';
+  };
+  liste.sort((x, y) => ersterOrt(x).localeCompare(ersterOrt(y)));
+  return `<div class="kat-kopf">Räumungsliste</div>` + liste.map(a => {
+    const orte = Object.entries(idx.proOrt[a.id] || {}).filter(([, n]) => n > 0).map(([ort, n]) => {
+      const p = ort === 'auto' ? null : paletteVon(ort);
+      return `<span class="chip">${p ? esc(p.box) + ' · ' + esc(palKurz(p)) : '🚐 Auto'}: ${esc(kistenText(n, a.pro_kiste))}</span>`;
+    }).join('');
+    return `<div class="zeile">
+      <div class="zeile-kopf">
+        <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        <div class="zeile-menge">${esc(kistenText(idx.proArtikel[a.id], a.pro_kiste))}</div>
+      </div>
+      <div class="orte">${orte}</div>
+      <button class="btn btn-klein" style="margin-top:8px" onclick="restEntnehmenDialog('${a.id}')">Alles in die Bude</button>
+    </div>`;
+  }).join('');
+}
+
+function restEntnehmenDialog(id) {
+  const a = artikelVon(id);
+  const stk = bestandsIndex().proArtikel[id] || 0;
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">${esc(a.name)} ${esc(a.groesse)}</div>
+      <div class="modal-text">Den gesamten Rest (<b>${esc(kistenText(stk, a.pro_kiste))}</b>) aus Lager und Auto als „in die Bude“ abbuchen?</div>
+      <button class="btn btn-primary btn-full" id="btn-rest" onclick="restEntnehmen('${id}')">Ja, alles abbuchen</button>
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+async function restEntnehmen(id) {
+  el('btn-rest').disabled = true;
+  const { error } = await sb.rpc('nl_rest_entnehmen', { p_artikel: id });
+  if (error) { console.error(error); el('btn-rest').disabled = false; toast('Buchen fehlgeschlagen – bitte Verbindung prüfen.', 'err'); return; }
+  modalZu(); toast('✓ Rest abgebucht'); await ladeUndZeichne();
+}
+
+/* ── ARTIKEL: ZÄHLEN / KORRIGIEREN / STORNIEREN ─────────────── */
+// Zählkorrektur setzt den Bestand an einem Ort auf den gezählten Wert.
+// Sie zählt NICHT als Verkauf (geht nicht in die Hochrechnung ein).
+async function artikelDialog(id) {
+  const a = artikelVon(id);
+  if (!a) return;
+  const orte = bestandsIndex().proOrt[id] || {};
+  const ortListe = palettenListe.map(p => ({ id: p.id, text: `${p.box} · ${palLang(p)}`, n: orte[p.id] || 0 }))
+    .concat([{ id: 'auto', text: '🚐 Auto-Reserve', n: orte.auto || 0 }]);
+  const belegt = ortListe.filter(o => o.n !== 0);
+  const frei = ortListe.filter(o => o.n === 0);
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">${esc(a.name)} ${esc(a.groesse)}</div>
+      <div class="modal-text">Gezählte Menge in <b>Stück</b> eintragen (${a.pro_kiste} je Kiste). Nur geänderte Orte werden gebucht. Zählkorrekturen zählen nicht als Verkauf.</div>
+      ${belegt.map(o => `<div class="ort-zeile"><span>${esc(o.text)}<br><small class="palette-sub">bisher ${o.n} Stk</small></span>
+        <input type="number" inputmode="numeric" min="0" id="kor-${o.id}" data-alt="${o.n}" value="${o.n}"></div>`).join('')}
+      <div class="ort-zeile"><span><select id="kor-neu-ort"><option value="">+ weiterer Ort …</option>
+        ${frei.map(o => `<option value="${o.id}">${esc(o.text)}</option>`).join('')}</select></span>
+        <input type="number" inputmode="numeric" min="0" id="kor-neu-menge" placeholder="Stk"></div>
+      <input type="text" id="kor-notiz" placeholder="Grund (z. B. Nachzählung, Lieferung 6009)">
+      <button class="btn btn-primary btn-full" id="btn-kor" onclick="korrekturSpeichern('${id}')">Korrektur buchen</button>
+      <div class="kat-kopf" style="padding-top:6px">Letzte Lager-Buchungen</div>
+      <div id="kor-historie" class="modal-text">Lade …</div>
+      <button class="btn btn-full" onclick="modalZu()">Schließen</button>
+    </div></div>`;
+  const { data, error } = await sb.from('nl_anforderung').select('id, kisten, status, erledigt_am')
+    .eq('artikel_id', id).eq('status', 'erledigt').is('geloescht_am', null)
+    .order('erledigt_am', { ascending: false }).limit(5);
+  const ziel = el('kor-historie');
+  if (!ziel) return;
+  if (error) { ziel.textContent = 'Nicht ladbar (offline?).'; return; }
+  ziel.innerHTML = (data || []).length
+    ? data.map(f => `<div class="ort-zeile"><span>${esc(uhrzeit(f.erledigt_am))} · ${f.kisten === 2 ? '1 + 1 🚐' : '1 Kiste'}</span>
+        <button class="btn btn-klein" onclick="bookingStornoFrage('${f.id}', this)">Stornieren</button></div>`).join('')
+    : 'Noch keine Buchungen.';
+}
+
+async function korrekturSpeichern(id) {
+  const posten = [];
+  for (const inp of document.querySelectorAll('[id^="kor-"][data-alt]')) {
+    const neu = parseInt(inp.value, 10), alt = parseInt(inp.dataset.alt, 10);
+    if (!isFinite(neu) || neu < 0) { toast('Bitte gültige Stückzahlen eingeben.', 'err'); return; }
+    if (neu !== alt) posten.push({ ort: inp.id.slice(4), ist: neu });
+  }
+  const neuOrt = el('kor-neu-ort').value, neuMenge = parseInt(el('kor-neu-menge').value, 10);
+  if (neuOrt && isFinite(neuMenge) && neuMenge > 0) posten.push({ ort: neuOrt, ist: neuMenge });
+  if (!posten.length) { toast('Keine Änderung.'); return; }
+  const notiz = el('kor-notiz').value.trim() || 'Zählkorrektur';
+  el('btn-kor').disabled = true;
+  for (const x of posten) {
+    const { error } = await sb.rpc('nl_korrektur', {
+      p_id: uuidv7(), p_artikel: id, p_palette: x.ort === 'auto' ? null : x.ort, p_ist: x.ist, p_notiz: notiz,
+    });
+    if (error) { console.error(error); el('btn-kor').disabled = false; toast('Korrektur fehlgeschlagen – bitte Verbindung prüfen.', 'err'); await ladeUndZeichne(); return; }
+  }
+  modalZu(); toast('✓ Korrektur gebucht'); await ladeUndZeichne();
+}
+
+function bookingStornoFrage(anfId, btn) {
+  if (btn.dataset.sicher !== '1') { btn.dataset.sicher = '1'; btn.textContent = 'Wirklich?'; return; }
+  buchungStornieren(anfId);
+}
+async function buchungStornieren(anfId) {
+  const { error } = await sb.rpc('nl_anforderung_stornieren', { p_anforderung: anfId });
+  if (error) {
+    console.error(error);
+    toast(error.code === 'P0001' ? 'Storno nicht möglich – die Reserve wurde schon weiterverbraucht.' : 'Storno fehlgeschlagen.', 'err');
+    return;
+  }
+  modalZu(); toast('✓ Buchung storniert'); await ladeUndZeichne();
+}
+
+/* ── PALETTE ANLEGEN ────────────────────────────────────────── */
+async function paletteAnlegen(box) {
+  const nummer = palettenListe.reduce((m, p) => Math.max(m, p.nummer), 0) + 1;
+  const { error } = await sb.from('nl_palette').insert({ id: uuidv7(), box, nummer });
+  if (error) { console.error(error); toast('Anlegen fehlgeschlagen – bitte Verbindung prüfen.', 'err'); return; }
+  toast(`✓ Palette ${nummer} in Box ${box} angelegt – Ware über „Bestand“ → Artikel eintragen`);
+  await ladeUndZeichne();
+}
+
+
+/* ── AUTO ALS ZWISCHENLAGER (v0.7) ──────────────────────────── */
+// Bude → Auto ("passt nicht"): mindert den gezählten Verkauf wieder.
+// Auto → Bude: zählt als Verkauf. Anforderungen bedienen die Bude zuerst aus dem Auto.
+function zeichneAuto() {
+  const idx = bestandsIndex();
+  const liste = artikelListe.filter(a => ((idx.proOrt[a.id] || {}).auto || 0) > 0);
+  const kisten = liste.reduce((s, a) => s + idx.proOrt[a.id].auto / a.pro_kiste, 0);
+  let h = `<button class="btn btn-primary btn-full" style="margin-bottom:10px" onclick="autoReinDialog()">＋ Passt nicht in die Bude → ins Auto</button>`;
+  if (!liste.length) {
+    el('inhalt').innerHTML = h + '<div class="leer">Das Auto ist leer.</div>';
+    return;
+  }
+  h += `<div class="summe">${liste.length} Artikel · ca. ${Math.round(kisten)} Kisten im Auto</div>`;
+  h += liste.map(a => {
+    const n = idx.proOrt[a.id].auto;
+    return `<div class="zeile">
+      <div class="zeile-kopf">
+        <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        <div class="zeile-menge">${esc(kistenText(n, a.pro_kiste))}<small>${n} Stk</small></div>
+      </div>
+      <button class="btn btn-klein" style="margin-top:8px" onclick="autoRausDialog('${a.id}')">→ in die Bude</button>
+    </div>`;
+  }).join('');
+  el('inhalt').innerHTML = h;
+}
+
+function mengenFelder(proKiste, kisten, stk) {
+  return `<div class="wahl">
+      <label class="modal-text" style="flex:1">Kisten<input type="number" inputmode="numeric" min="0" id="auto-kisten" value="${kisten}"></label>
+      <label class="modal-text" style="flex:1">+ Stück<input type="number" inputmode="numeric" min="0" id="auto-stk" value="${stk}"></label>
+    </div>
+    <div class="palette-sub" id="auto-kiste-info">${proKiste ? proKiste + ' Stück je Kiste' : ''}</div>`;
+}
+function mengeLesen(proKiste) {
+  const k = parseInt(el('auto-kisten').value || '0', 10), s = parseInt(el('auto-stk').value || '0', 10);
+  if (!isFinite(k) || !isFinite(s) || k < 0 || s < 0) return null;
+  return k * proKiste + s;
+}
+
+function autoReinDialog() {
+  const opts = artikelListe.map(a => `<option value="${a.id}">${esc(a.name)} ${esc(a.groesse)}</option>`).join('');
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">🚐 Ins Auto legen</div>
+      <div class="modal-text">Ware, die nicht in die Bude passt. Sie zählt dann nicht mehr als verkauft.</div>
+      <select id="auto-artikel" onchange="autoKisteInfo()"><option value="">Artikel wählen …</option>${opts}</select>
+      ${mengenFelder(0, 1, 0)}
+      <button class="btn btn-primary btn-full" id="btn-auto" onclick="autoBuchen('rein')">Ins Auto buchen</button>
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+function autoKisteInfo() {
+  const a = artikelVon(el('auto-artikel').value);
+  el('auto-kiste-info').textContent = a ? a.pro_kiste + ' Stück je Kiste' : '';
+}
+
+function autoRausDialog(id) {
+  const a = artikelVon(id);
+  const n = (bestandsIndex().proOrt[id] || {}).auto || 0;
+  const k = Math.min(1, Math.floor(n / a.pro_kiste));
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">${esc(a.name)} ${esc(a.groesse)} → Bude</div>
+      <div class="modal-text">Im Auto: <b>${esc(kistenText(n, a.pro_kiste))}</b> (${n} Stk)</div>
+      <input type="hidden" id="auto-artikel" value="${a.id}">
+      ${mengenFelder(a.pro_kiste, k, k ? 0 : n)}
+      <button class="btn btn-full" onclick="el('auto-kisten').value=${Math.floor(n / a.pro_kiste)}; el('auto-stk').value=${n % a.pro_kiste}">Alles</button>
+      <button class="btn btn-primary btn-full" id="btn-auto" onclick="autoBuchen('raus')">In die Bude buchen</button>
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+
+async function autoBuchen(richtung) {
+  const a = artikelVon(el('auto-artikel').value);
+  if (!a) { toast('Bitte einen Artikel wählen.', 'err'); return; }
+  const stk = mengeLesen(a.pro_kiste);
+  if (!stk) { toast('Bitte eine Menge eingeben.', 'err'); return; }
+  if (richtung === 'raus' && stk > ((bestandsIndex().proOrt[a.id] || {}).auto || 0)) {
+    toast('So viel ist nicht im Auto.', 'err'); return;
+  }
+  el('btn-auto').disabled = true;
+  const { error } = await sb.rpc('nl_auto_buchen', {
+    p_id: uuidv7(), p_artikel: a.id, p_stueck: stk, p_richtung: richtung, p_notiz: null,
+  });
+  if (error) {
+    console.error(error);
+    el('btn-auto').disabled = false;
+    toast(error.code === 'P0001' ? 'Bestand hat sich geändert – bitte neu laden.' : 'Buchen fehlgeschlagen – bitte Verbindung prüfen.', 'err');
+    return;
+  }
+  modalZu();
+  toast(richtung === 'rein' ? `✓ ${kistenText(stk, a.pro_kiste)} im Auto` : `✓ ${kistenText(stk, a.pro_kiste)} in die Bude`);
+  await ladeUndZeichne();
+}
+
+/* ── PALETTE VERSCHIEBEN ────────────────────────────────────── */
+function paletteVerschiebenDialog(id) {
+  const p = paletteVon(id);
+  if (!p) return;
+  const ziel = BOXEN.find(b => b !== p.box);
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">${esc(palLang(p))} verschieben</div>
+      <div class="modal-text">Von Box <b>${esc(p.box)}</b> nach Box <b>${esc(ziel)}</b>?
+        Die Ware auf der Palette wandert mit.</div>
+      <button class="btn btn-primary btn-full" id="btn-verschieben" onclick="paletteVerschieben('${p.id}','${ziel}')">Nach ${esc(ziel)} verschieben</button>
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+function modalZu() { el('modal-halter').innerHTML = ''; }
+
+async function paletteVerschieben(id, box) {
+  const btn = el('btn-verschieben');
+  btn.disabled = true;
+  const { error } = await sb.from('nl_palette').update({ box }).eq('id', id);
+  if (error) {
+    console.error(error);
+    btn.disabled = false;
+    toast('Verschieben fehlgeschlagen – bitte Verbindung prüfen.', 'err');
+    return;
+  }
+  const p = paletteVon(id);
+  if (p) p.box = box;
+  modalZu();
+  toast(`✓ Palette ${p ? p.nummer : ''} steht jetzt in ${box}`);
+  zeichne();
+}
+</script>
+</body>
+</html>
