@@ -247,7 +247,7 @@ textarea { background: var(--bg3); border: 1px solid var(--border); border-radiu
 <script>
 'use strict';
 
-const NL_VERSION = 'v0.9';
+const NL_VERSION = 'v0.10';
 const SUPA_URL = 'https://ebgljksgatvysgjjfyem.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImViZ2xqa3NnYXR2eXNnampmeWVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjM3MzAsImV4cCI6MjA5Nzg5OTczMH0.O9q_ZRwAETCofkI_bulSXTsvbDi4057f6ig1-rRIXJE';
 const BOXEN = ['6005', '6009'];
@@ -311,6 +311,11 @@ function palLang(p) { return p.bezeichnung ? p.bezeichnung : 'Palette ' + p.numm
 
 /* ── INIT ───────────────────────────────────────────────────── */
 window.addEventListener('DOMContentLoaded', async () => {
+  // Service Worker (v0.10): App-Start ohne Netz. Liegt im eigenen Repo /WMKoeln/,
+  // berührt die Marktfahrer-App nicht.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service Worker nicht registriert', e));
+  }
   const theme = localStorage.getItem('mf_theme') || 'braun';
   if (theme !== 'braun') document.documentElement.setAttribute('data-theme', theme);
   document.title = 'WM Köln';
