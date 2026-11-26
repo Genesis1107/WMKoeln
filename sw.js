@@ -13,7 +13,7 @@
 // Dieser Worker räumt deshalb NUR eigene Caches (Präfix "wmkoeln-") auf.
 // ═══════════════════════════════════════════════════════════════
 const PREFIX = 'wmkoeln-';
-const CACHE = PREFIX + 'v0.10';
+const CACHE = PREFIX + 'v0.11';
 const NETZ_ZEITLIMIT_MS = 4000;
 const SHELL = [
   './',

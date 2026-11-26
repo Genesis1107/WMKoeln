@@ -247,7 +247,7 @@ textarea { background: var(--bg3); border: 1px solid var(--border); border-radiu
 <script>
 'use strict';
 
-const NL_VERSION = 'v0.10';
+const NL_VERSION = 'v0.11';
 const SUPA_URL = 'https://ebgljksgatvysgjjfyem.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImViZ2xqa3NnYXR2eXNnampmeWVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjM3MzAsImV4cCI6MjA5Nzg5OTczMH0.O9q_ZRwAETCofkI_bulSXTsvbDi4057f6ig1-rRIXJE';
 const BOXEN = ['6005', '6009'];
@@ -726,52 +726,42 @@ async function anforderungStornieren(id) {
 }
 
 /* ── PICKLISTE & BUCHUNG (Lager) ────────────────────────────── */
-// Plant, woher die Ware einer Anforderung kommt:
-//  1. Kiste für die Bude: zuerst aus der Auto-Reserve, sonst vom Lager (Entnahme)
-//  2. bei "1 + 1": eine weitere Kiste vom Lager ins Auto (Reserve, noch kein Verkauf)
+// Ablauf seit v0.11 (Andy, 26.11.): Die Pickliste bucht vom Lager INS AUTO.
+// In die Bude (= Verkauf) wird erst im Reiter „Auto“ abgeladen.
+// Liegt der Artikel schon im Auto, wird das zuerst angerechnet (kein Lagergang).
 // Paletten mit dem kleinsten Bestand zuerst – so werden Anbrüche und Paletten leer.
-function planePosten(f, idx) {
+function planePosten(f, idx, ohneAuto) {
   const a = artikelVon(f.artikel_id);
   const orte = Object.assign({}, (idx || bestandsIndex()).proOrt[f.artikel_id] || {});
   const zeilen = [];
-  const palReihe = () => palettenListe
+  let fehlt = f.kisten * a.pro_kiste;
+  const auto = ohneAuto ? 0 : Math.max(0, orte.auto || 0);
+  if (auto > 0) {
+    const n = Math.min(auto, fehlt);
+    fehlt -= n;
+    zeilen.push({ palette: null, stueck: n, zweck: 'schon_im_auto' });
+  }
+  const paletten = palettenListe
     .filter(p => (orte[p.id] || 0) > 0)
     .sort((x, y) => orte[x.id] - orte[y.id] || x.box.localeCompare(y.box) || x.nummer - y.nummer);
-  const vomLager = (menge, zweck) => {
-    let rest = menge;
-    for (const p of palReihe()) {
-      if (rest <= 0) break;
-      const n = Math.min(rest, orte[p.id]);
-      orte[p.id] -= n; rest -= n;
-      zeilen.push({ palette: p, stueck: n, zweck });
-    }
-    return menge - rest;
-  };
-  let budeFehlt = a.pro_kiste;
-  const auto = orte.auto || 0;
-  if (auto > 0) {
-    const n = Math.min(auto, budeFehlt);
-    orte.auto -= n; budeFehlt -= n;
-    zeilen.push({ palette: null, stueck: n, zweck: 'bude_aus_auto' });
+  for (const p of paletten) {
+    if (fehlt <= 0) break;
+    const n = Math.min(fehlt, orte[p.id]);
+    fehlt -= n;
+    zeilen.push({ palette: p, stueck: n, zweck: 'ins_auto' });
   }
-  if (budeFehlt > 0) budeFehlt -= vomLager(budeFehlt, 'bude');
-  let reserveFehlt = 0;
-  if (f.kisten === 2) reserveFehlt = a.pro_kiste - vomLager(a.pro_kiste, 'reserve');
-  return { artikel: a, zeilen, budeFehlt, reserveFehlt };
+  const lagerRest = paletten.reduce((s, p) => s + (orte[p.id] || 0), 0);
+  return { artikel: a, zeilen, fehlt, lagerRest };
 }
 
-// Plan → Buchungszeilen für nl_anforderung_buchen (IDs clientseitig, idempotent)
+// Plan → Buchungszeilen für nl_anforderung_buchen (IDs clientseitig, idempotent).
+// Je Palette ein Paar: Palette −n, Auto +n. „Schon im Auto“ bucht nichts.
 function postenAusPlan(plan) {
   const posten = [];
   for (const z of plan.zeilen) {
-    if (z.zweck === 'bude_aus_auto') {
-      posten.push({ id: uuidv7(), palette_id: null, art: 'reserve_bude', stueck: -z.stueck });
-    } else if (z.zweck === 'bude') {
-      posten.push({ id: uuidv7(), palette_id: z.palette.id, art: 'entnahme', stueck: -z.stueck });
-    } else {
-      posten.push({ id: uuidv7(), palette_id: z.palette.id, art: 'reserve', stueck: -z.stueck });
-      posten.push({ id: uuidv7(), palette_id: null, art: 'reserve', stueck: z.stueck });
-    }
+    if (z.zweck !== 'ins_auto') continue;
+    posten.push({ id: uuidv7(), palette_id: z.palette.id, art: 'reserve', stueck: -z.stueck });
+    posten.push({ id: uuidv7(), palette_id: null, art: 'reserve', stueck: z.stueck });
   }
   return posten;
 }
@@ -792,22 +782,34 @@ function zeichnePickliste() {
     .filter(x => x.plan.artikel)
     .sort((x, y) => ortSchluessel(x.plan).localeCompare(ortSchluessel(y.plan)));
   const kisten = anforderungen.reduce((s, f) => s + f.kisten, 0);
-  let h = `<div class="summe">${anforderungen.length} Artikel · ${kisten} Kisten · sortiert nach Laufweg</div>`;
+  let h = `<div class="summe">${anforderungen.length} Artikel · ${kisten} Kisten · sortiert nach Laufweg<br>„✓ Im Auto“ bucht ins Auto – in die Bude dann im Reiter 🚐 Auto.</div>`;
   let gruppe = '';
   for (const { f, plan } of plaene) {
     const s = ortSchluessel(plan);
-    const g = s[0] === '0' ? 'Box 6005' : s[0] === '1' ? 'Box 6009' : s[0] === '2' ? 'Nur aus dem Auto' : 'Nicht verfügbar';
+    const g = s[0] === '0' ? 'Box 6005' : s[0] === '1' ? 'Box 6009' : s[0] === '2' ? 'Liegt schon im Auto' : 'Nicht verfügbar';
     if (g !== gruppe) { h += `<div class="kat-kopf">${g}</div>`; gruppe = g; }
     const a = plan.artikel;
     const zeilen = plan.zeilen.map(z => {
-      const ort = z.palette ? `📍 ${esc(z.palette.box)} · ${esc(palLang(z.palette))}` : '🚐 Auto-Reserve';
-      const wohin = z.zweck === 'reserve' ? ' → ins Auto (Reserve)' : ' → Bude';
-      return `<div class="palette-pos"><span>${ort}${wohin}</span><span>${esc(kistenText(z.stueck, a.pro_kiste))}</span></div>`;
+      const text = z.palette
+        ? `📍 ${esc(z.palette.box)} · ${esc(palLang(z.palette))} → ins Auto`
+        : '🚐 liegt schon im Auto';
+      return `<div class="palette-pos"><span>${text}</span><span>${esc(kistenText(z.stueck, a.pro_kiste))}</span></div>`;
     }).join('');
+    const ausLager = plan.zeilen.some(z => z.palette);
+    const ausAuto = plan.zeilen.some(z => !z.palette);
     let warn = '';
-    if (plan.budeFehlt > 0 && !plan.zeilen.length) warn = '<div class="hinweis-box">Nicht mehr im Lager.</div>';
-    else if (plan.budeFehlt > 0 || plan.reserveFehlt > 0) warn = '<div class="hinweis-box">Nicht genug Bestand – es wird nur gebucht, was da ist.</div>';
+    if (!plan.zeilen.length) warn = '<div class="hinweis-box">Nicht mehr im Lager.</div>';
+    else if (plan.fehlt > 0) warn = '<div class="hinweis-box">Nicht genug Bestand – es wird nur gebucht, was da ist.</div>';
     const von = wer(f.erstellt_von);
+    let knoepfe;
+    if (ausLager) {
+      knoepfe = `<button class="btn btn-primary" style="flex:1" id="btn-buchen-${f.id}" onclick="anforderungBuchen('${f.id}')">✓ Im Auto</button>`;
+    } else if (ausAuto) {
+      knoepfe = `<button class="btn btn-primary" style="flex:1" id="btn-buchen-${f.id}" onclick="anforderungBuchen('${f.id}')">✓ Erledigt</button>`;
+      if (plan.lagerRest > 0) knoepfe += `<button class="btn" style="flex:1" onclick="anforderungBuchen('${f.id}', true)">Trotzdem holen</button>`;
+    } else {
+      knoepfe = `<button class="btn" style="flex:1" onclick="anforderungStornieren('${f.id}')">Anforderung schließen</button>`;
+    }
     h += `<div class="zeile">
       <div class="zeile-kopf" onclick="anfordernDialog('${a.id}')" style="cursor:pointer">
         <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
@@ -815,22 +817,18 @@ function zeichnePickliste() {
       </div>
       <div class="palette-sub" style="margin:3px 0 6px">${esc(uhrzeit(f.erstellt_am))}${von ? ' · von ' + esc(von) : ''}${f.notiz ? ' · 📝 ' + esc(f.notiz) : ''}</div>
       ${zeilen}${warn}
-      <div style="display:flex;gap:8px;margin-top:9px">
-        ${plan.zeilen.length
-          ? `<button class="btn btn-primary" style="flex:1" id="btn-buchen-${f.id}" onclick="anforderungBuchen('${f.id}')">✓ Im Auto</button>`
-          : `<button class="btn" style="flex:1" onclick="anforderungStornieren('${f.id}')">Anforderung schließen</button>`}
-      </div>
+      <div style="display:flex;gap:8px;margin-top:9px">${knoepfe}</div>
     </div>`;
   }
   el('inhalt').innerHTML = h;
 }
 
-async function anforderungBuchen(id) {
+async function anforderungBuchen(id, ohneAuto) {
   const f = anforderungen.find(x => x.id === id);
   if (!f) return;
   const btn = el('btn-buchen-' + id);
   if (btn) btn.disabled = true;
-  const eintrag = { anforderung_id: id, artikel_id: f.artikel_id, posten: postenAusPlan(planePosten(f)) };
+  const eintrag = { anforderung_id: id, artikel_id: f.artikel_id, posten: postenAusPlan(planePosten(f, null, !!ohneAuto)) };
   const { data, error } = await sb.rpc('nl_anforderung_buchen', { p_anforderung: id, p_posten: eintrag.posten });
   if (error) {
     if (istNetzfehler(error)) {
@@ -848,7 +846,7 @@ async function anforderungBuchen(id) {
     await ladeUndZeichne();
     return;
   }
-  toast(data === 'schon_erledigt' ? 'War schon gebucht' : '✓ Abgebucht');
+  toast(data === 'schon_erledigt' ? 'War schon gebucht' : (eintrag.posten.length ? '✓ Liegt im Auto' : '✓ Erledigt'));
   await ladeUndZeichne();
 }
 
@@ -921,7 +919,7 @@ function cacheLesen() {
 /* ── HOCHRECHNUNG ───────────────────────────────────────────── */
 // Annahme (Andy): Was aus dem Lager geholt wird, ist verkauft. Verkauf verläuft
 // nicht linear: Tagesgewicht = Wochentagsfaktor × (1 + Wachstum)^Marktwoche.
-// Verbrauch = Entnahme vom Lager in die Bude + Auto → Bude
+// Verbrauch = Entnahme vom Lager in die Bude (bis v0.10, Endspurt) + Auto → Bude
 // − Bude → Auto (passt nicht in die Bude, v0.7)
 // (die Reserve-Fahrt ins Auto zählt noch nicht). Buchungen vor Marktstart
 // (Erstbestückung) zählen nicht.
@@ -1264,12 +1262,20 @@ function zeichneAuto() {
   const idx = bestandsIndex();
   const liste = artikelListe.filter(a => ((idx.proOrt[a.id] || {}).auto || 0) > 0);
   const kisten = liste.reduce((s, a) => s + idx.proOrt[a.id].auto / a.pro_kiste, 0);
-  let h = `<button class="btn btn-primary btn-full" style="margin-bottom:10px" onclick="autoReinDialog()">＋ Passt nicht in die Bude → ins Auto</button>`;
+  let h = '';
+  if (liste.length) h += `<button class="btn btn-primary btn-full" style="margin-bottom:8px" onclick="autoAllesDialog()">⬇ Alles in die Bude abladen</button>`;
+  h += `<button class="btn btn-full" style="margin-bottom:10px" onclick="autoReinDialog()">＋ Passt nicht in die Bude → ins Auto</button>`;
   if (!liste.length) {
     el('inhalt').innerHTML = h + '<div class="leer">Das Auto ist leer.</div>';
     return;
   }
-  h += `<div class="summe">${liste.length} Artikel · ca. ${Math.round(kisten)} Kisten im Auto</div>`;
+  // wann zuletzt etwas ins Auto kam (je Artikel)
+  const zuletzt = {};
+  for (const b of bewegungen) {
+    if (b.palette_id || b.stueck <= 0) continue;
+    if (!zuletzt[b.artikel_id] || b.erstellt_am > zuletzt[b.artikel_id]) zuletzt[b.artikel_id] = b.erstellt_am;
+  }
+  h += `<div class="summe">${liste.length} Artikel · ca. ${Math.round(kisten)} Kisten im Auto · zählt erst nach dem Abladen als verkauft</div>`;
   h += liste.map(a => {
     const n = idx.proOrt[a.id].auto;
     return `<div class="zeile">
@@ -1277,10 +1283,37 @@ function zeichneAuto() {
         <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
         <div class="zeile-menge">${esc(kistenText(n, a.pro_kiste))}<small>${n} Stk</small></div>
       </div>
+      ${zuletzt[a.id] ? `<div class="palette-sub">geladen ${esc(uhrzeit(zuletzt[a.id]))}</div>` : ''}
       <button class="btn btn-klein" style="margin-top:8px" onclick="autoRausDialog('${a.id}')">→ in die Bude</button>
     </div>`;
   }).join('');
   el('inhalt').innerHTML = h;
+}
+
+function autoAllesDialog() {
+  const idx = bestandsIndex();
+  const liste = artikelListe.filter(a => ((idx.proOrt[a.id] || {}).auto || 0) > 0);
+  el('modal-halter').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
+      <div class="modal-titel">⬇ Alles in die Bude</div>
+      <div class="modal-text">Alle ${liste.length} Artikel aus dem Auto als „in der Bude“ buchen? Danach ist das Auto in der App leer und die Ware zählt als verkauft.</div>
+      ${liste.map(a => `<div class="palette-pos"><span>${esc(a.name)} ${esc(a.groesse)}</span><span>${esc(kistenText(idx.proOrt[a.id].auto, a.pro_kiste))}</span></div>`).join('')}
+      <button class="btn btn-primary btn-full" id="btn-alles" style="margin-top:10px" onclick="autoAllesBuchen()">Ja, alles abladen</button>
+      <button class="btn btn-full" onclick="modalZu()">Abbrechen</button>
+    </div></div>`;
+}
+async function autoAllesBuchen() {
+  el('btn-alles').disabled = true;
+  const { data, error } = await sb.rpc('nl_auto_alles_in_bude');
+  if (error) {
+    console.error(error);
+    el('btn-alles').disabled = false;
+    toast('Abladen fehlgeschlagen – bitte Verbindung prüfen.', 'err');
+    return;
+  }
+  modalZu();
+  toast(`✓ ${data} Artikel in die Bude gebucht`);
+  await ladeUndZeichne();
 }
 
 function mengenFelder(proKiste, kisten, stk) {
