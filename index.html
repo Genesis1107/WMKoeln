@@ -247,7 +247,7 @@ textarea { background: var(--bg3); border: 1px solid var(--border); border-radiu
 <script>
 'use strict';
 
-const NL_VERSION = 'v0.11';
+const NL_VERSION = 'v0.12';
 const SUPA_URL = 'https://ebgljksgatvysgjjfyem.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImViZ2xqa3NnYXR2eXNnampmeWVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjM3MzAsImV4cCI6MjA5Nzg5OTczMH0.O9q_ZRwAETCofkI_bulSXTsvbDi4057f6ig1-rRIXJE';
 const BOXEN = ['6005', '6009'];
@@ -258,6 +258,7 @@ let artikelListe = [];   // nl_artikel
 let palettenListe = [];  // nl_palette
 let bewegungen = [];     // nl_bewegung (nicht gelöscht)
 let anforderungen = [];  // nl_anforderung, nur offene
+let zuletztErledigt = []; // nl_anforderung, in den letzten 24 h erledigt (v0.12: Rückgängig)
 let namenMap = {};       // user_id → Anzeigename
 let aktTab = 'anfordern';
 let suchText = '';
@@ -435,11 +436,13 @@ async function passwortSpeichern() {
 async function ladeUndZeichne(mitHinweis) {
   if (!artikelListe.length) el('inhalt').innerHTML = '<div class="leer">Lade …</div>';
   await syncOutbox();
-  const [ra, rp, rb, rf, rn, re] = await Promise.all([
+  const [ra, rp, rb, rf, rz, rn, re] = await Promise.all([
     sb.from('nl_artikel').select('*').is('geloescht_am', null),
     sb.from('nl_palette').select('*').is('geloescht_am', null).order('nummer'),
     sb.from('nl_bewegung').select('id, artikel_id, palette_id, art, stueck, erstellt_am').is('geloescht_am', null),
     sb.from('nl_anforderung').select('*').eq('status', 'offen').is('geloescht_am', null).order('erstellt_am'),
+    sb.from('nl_anforderung').select('*').eq('status', 'erledigt').is('geloescht_am', null)
+      .gte('erledigt_am', new Date(Date.now() - 24 * 3600 * 1000).toISOString()).order('erledigt_am', { ascending: false }),
     sb.from('profile').select('id, anzeigename'),
     sb.from('nl_einstellung').select('wert').eq('schluessel', 'prognose').maybeSingle(),
   ]);
@@ -452,6 +455,7 @@ async function ladeUndZeichne(mitHinweis) {
     if (cache) {
       artikelListe = cache.artikel; palettenListe = cache.paletten;
       bewegungen = cache.bewegungen; anforderungen = cache.anforderungen;
+      zuletztErledigt = cache.zuletztErledigt || [];
       if (cache.prognoseCfg) prognoseCfg = cache.prognoseCfg;
       offlineStand = cache.zeit;
       outboxLokalAnwenden();
@@ -467,6 +471,7 @@ async function ladeUndZeichne(mitHinweis) {
   palettenListe = rp.data || [];
   bewegungen = rb.data || [];
   anforderungen = rf.data || [];
+  zuletztErledigt = rz.error ? [] : (rz.data || []);
   // Profile sind evtl. nicht alle lesbar (RLS) – dann fehlt nur der Name, kein Fehler
   namenMap = {};
   for (const n of (rn.data || [])) namenMap[n.id] = n.anzeigename;
@@ -774,7 +779,7 @@ function ortSchluessel(plan) {
 
 function zeichnePickliste() {
   if (!anforderungen.length) {
-    el('inhalt').innerHTML = '<div class="leer">Nichts zu holen.<br>Unter „Anfordern“ Artikel antippen.</div>';
+    el('inhalt').innerHTML = '<div class="leer">Nichts zu holen.<br>Unter „Anfordern“ Artikel antippen.</div>' + zuletztGebuchtHtml();
     return;
   }
   const idx = bestandsIndex();
@@ -820,7 +825,48 @@ function zeichnePickliste() {
       <div style="display:flex;gap:8px;margin-top:9px">${knoepfe}</div>
     </div>`;
   }
-  el('inhalt').innerHTML = h;
+  el('inhalt').innerHTML = h + zuletztGebuchtHtml();
+}
+
+// v0.12: Versehentliche Buchungen aus der Pickliste zurücknehmen (letzte 24 h).
+// Die Anforderung steht danach wieder offen in der Pickliste, die Ware wieder im Lager.
+function zuletztGebuchtHtml() {
+  const liste = zuletztErledigt.filter(f => !lokalErledigtOffen(f.id));
+  if (!liste.length) return '';
+  return `<div class="kat-kopf">Zuletzt erledigt (24 h)</div>` + liste.map(f => {
+    const a = artikelVon(f.artikel_id);
+    if (!a) return '';
+    return `<div class="zeile" style="padding:8px 12px">
+      <div class="zeile-kopf">
+        <div class="zeile-name">${esc(a.name)} <span class="zeile-gr">${esc(a.groesse)}</span></div>
+        <button class="btn btn-klein" id="btn-zurueck-${f.id}" onclick="zuruecknehmenFrage('${f.id}')">↩ Rückgängig</button>
+      </div>
+      <div class="palette-sub">${f.kisten === 2 ? '1 + 1' : '1 Kiste'} · erledigt ${esc(uhrzeit(f.erledigt_am))}${wer(f.erledigt_von) ? ' · von ' + esc(wer(f.erledigt_von)) : ''}</div>
+    </div>`;
+  }).join('');
+}
+// noch nicht übertragene Offline-Buchung? Dann (noch) kein Rückgängig anbieten
+function lokalErledigtOffen(id) { return outboxLesen().some(x => x.anforderung_id === id); }
+
+function zuruecknehmenFrage(id) {
+  const btn = el('btn-zurueck-' + id);
+  if (btn.dataset.sicher !== '1') { btn.dataset.sicher = '1'; btn.textContent = 'Wirklich?'; return; }
+  zuruecknehmen(id);
+}
+async function zuruecknehmen(id) {
+  const btn = el('btn-zurueck-' + id);
+  if (btn) btn.disabled = true;
+  const { data, error } = await sb.rpc('nl_anforderung_zuruecknehmen', { p_anforderung: id });
+  if (error) {
+    console.error(error);
+    if (btn) btn.disabled = false;
+    toast(error.code === 'P0001'
+      ? 'Geht nicht mehr – die Ware wurde schon aus dem Auto in die Bude gebucht.'
+      : 'Rückgängig fehlgeschlagen – bitte Verbindung prüfen.', 'err');
+    return;
+  }
+  toast(data === 'storniert' ? '↩ Zurückgenommen (es gab schon eine neue Anforderung)' : '↩ Zurückgenommen – steht wieder in der Pickliste');
+  await ladeUndZeichne();
 }
 
 async function anforderungBuchen(id, ohneAuto) {
@@ -907,7 +953,7 @@ function cacheSchreiben() {
   try {
     localStorage.setItem(LS_CACHE, JSON.stringify({
       zeit: offlineStand || new Date().toISOString(),
-      artikel: artikelListe, paletten: palettenListe, bewegungen, anforderungen, prognoseCfg,
+      artikel: artikelListe, paletten: palettenListe, bewegungen, anforderungen, zuletztErledigt, prognoseCfg,
     }));
   } catch (e) { console.warn('Cache nicht speicherbar', e); }
 }
