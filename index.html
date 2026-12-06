@@ -247,7 +247,7 @@ textarea { background: var(--bg3); border: 1px solid var(--border); border-radiu
 <script>
 'use strict';
 
-const NL_VERSION = 'v0.12';
+const NL_VERSION = 'v0.13';
 const SUPA_URL = 'https://ebgljksgatvysgjjfyem.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImViZ2xqa3NnYXR2eXNnampmeWVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMjM3MzAsImV4cCI6MjA5Nzg5OTczMH0.O9q_ZRwAETCofkI_bulSXTsvbDi4057f6ig1-rRIXJE';
 const BOXEN = ['6005', '6009'];
@@ -983,7 +983,15 @@ function marktTage() {
   while (isoDatum(d) <= MARKT_ENDE) { tage.push({ iso: isoDatum(d), wd: d.getDay() }); d.setDate(d.getDate() + 1); }
   return tage;
 }
+// v0.13: Für einzelne Tage kann ein festes Gewicht hinterlegt sein
+// (prognoseCfg.datum_gewicht = { 'JJJJ-MM-TT': Gewicht }), z. B. das letzte
+// Wochenende mit vorgegebenem Tagesumsatz. Es ersetzt Wochentag × Wachstum.
 function tagesGewicht(i, wd) {
+  const fest = prognoseCfg.datum_gewicht || {};
+  const d = new Date(MARKT_START + 'T12:00:00');
+  d.setDate(d.getDate() + i);
+  const iso = isoDatum(d);
+  if (fest[iso] != null && isFinite(Number(fest[iso]))) return Number(fest[iso]);
   const f = Number(prognoseCfg.tag[wd]) || 0;
   return f * Math.pow(1 + (Number(prognoseCfg.wachstum) || 0), Math.floor(i / 7));
 }
@@ -1056,9 +1064,11 @@ function zeichnePrognose() {
     ['keine', '⚪ Keine Prognose', ''],
   ];
   const zaehl = s => artikelListe.filter(a => pg[a.id].status === s).length;
-  const cfgText = WD.map((w, i) => `${w} ${prognoseCfg.tag[i]}`).join(' · ');
+  const cfgText = [1, 2, 3, 4, 5, 6, 0].map(i => `${WD[i]} ${prognoseCfg.tag[i]}`).join(' · ');
+  const festTage = Object.keys(prognoseCfg.datum_gewicht || {}).sort();
+  const festText = festTage.length ? ` · feste Tage: ${festTage.map(datumKurz).join(', ')}` : '';
   let h = `<div class="summe">Stand ${esc(datumKurz(heute))} · Markt ${esc(datumKurz(MARKT_START))}–${esc(datumKurz(MARKT_ENDE))}<br>
-    Gewichte: ${esc(cfgText)} · +${Math.round(prognoseCfg.wachstum * 100)} %/Woche
+    Gewichte: ${esc(cfgText)} · +${Math.round(prognoseCfg.wachstum * 100)} %/Woche${esc(festText)}
     <button class="btn btn-klein" style="margin-left:6px" onclick="prognoseEinstellungen()">⚙︎</button></div>`;
   if (heute < MARKT_START || marktTage().filter(t => t.iso <= heute).length < MIN_TAGE_PROGNOSE) {
     h += `<div class="hinweis-box">Die Hochrechnung startet nach ${MIN_TAGE_PROGNOSE} Markttagen. Grundlage sind die Entnahmen aus dem Lager ab ${esc(datumKurz(MARKT_START))}.</div>`;
@@ -1102,6 +1112,7 @@ function prognoseEinstellungen() {
     <div class="modal-bg" onclick="if(event.target===this) modalZu()"><div class="modal">
       <div class="modal-titel">Prognose-Gewichte</div>
       <div class="modal-text">Relativer Verkauf je Wochentag (1 = normal) und Anstieg von Woche zu Woche. Gilt für alle Geräte.</div>
+      ${Object.keys(c.datum_gewicht || {}).length ? `<div class="hinweis-box">Feste Tage (${Object.keys(c.datum_gewicht).sort().map(datumKurz).join(', ')}) sind auf die aktuellen Gewichte abgestimmt. Bei größeren Änderungen hier bitte neu berechnen lassen.</div>` : ''}
       <div class="cfg-raster">
         ${reihe.map(i => `<label>${WD[i]}</label>`).join('')}
         ${reihe.map(i => `<input type="number" inputmode="decimal" step="0.1" min="0" id="cfg-tag-${i}" value="${c.tag[i]}">`).join('')}
